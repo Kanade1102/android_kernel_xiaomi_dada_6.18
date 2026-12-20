@@ -102,8 +102,11 @@ jobs:
         id: clang
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: dada-llvm22-${{ runner.arch }}-${{ hashFiles('sources/sources.lock', 'sources/port/tools/config_gki.sh', 'host.sh') }}
-          restore-keys: dada-llvm22-${{ runner.arch }}-
+          key: dada-full-${{ runner.arch }}-${{ hashFiles('sources/sources.lock', 'sources/port/tools/config_gki.sh', 'host.sh', 'power.sh', 'extras.sh', 'dada.sh') }}
+          restore-keys: |
+            dada-full-${{ runner.arch }}-
+            dada-drivers-${{ runner.arch }}-
+            dada-llvm22-${{ runner.arch }}-
       - name: Compile arm64 4K kernel
         working-directory: sources/port
         run: |
@@ -112,12 +115,6 @@ jobs:
           grep -x CONFIG_ARM64_4K_PAGES=y out/gki/.config
           if grep -E '^CONFIG_(KSU|NOMOUNT|FGETPRIORITY)=y' out/gki/.config; then exit 1; fi
           ccache -s >> "$GITHUB_STEP_SUMMARY"
-      # Preserve GKI objects even when a downstream vendor driver fails.
-      - uses: actions/cache/save@v4
-        if: steps.clang.outputs.cache-hit != 'true'
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ${{ steps.clang.outputs.cache-primary-key }}
       - name: Qualcomm sun
         working-directory: sources/port
         run: cd /k/port && bash scripts/build_soc.sh
@@ -133,8 +130,18 @@ jobs:
         if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
         shell: bash
         run: bash extras.sh /k 2>&1 | tee sources/port/out/extras.log
+      - name: Publish Xiaomi errors before techpacks
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomi-errors
+          retention-days: 5
+          path: |
+            sources/port/out/xiaomi.log
+            sources/port/out/power.log
+            sources/port/out/extras.log
       - name: Qualcomm techpacks and ColorOS WALT dependencies
-        if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
+        id: vendor
         working-directory: sources/port
         run: |
           cd /k/port
@@ -142,6 +149,11 @@ jobs:
           bash scripts/build_oplus.sh
           bash scripts/build_extra.sh
           bash scripts/build_vendor.sh
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.clang.outcome == 'success' && steps.clang.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.vendor.outcome == 'success' && steps.clang.outputs.cache-primary-key || format('dada-drivers-{0}-{1}', runner.arch, github.run_id) }}
       - name: Compare built modules against dada runtime
         if: always()
         run: |
