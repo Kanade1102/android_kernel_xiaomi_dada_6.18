@@ -29,9 +29,9 @@ if ! grep -q '^ccflags-y += -DTOUCH_THP_SUPPORT$' "$syna/Kbuild"; then
 fi
 sed -i '1{/^#if defined(TOUCH_PLATFORM_XRING)/i #include <linux/vmalloc.h>\n#include <linux/spi/spi.h>
 }' "$syna/syna_xiaomi_driver.c"
+sed -i 's/spi->master->/spi->controller->/g' "$syna/syna_tcm2_platform_spi.c" "$syna/qts/qts_core.c"
 # Managed GPIO requests set direction at acquisition and release on detach.
 sed -i '
-    s/spi->master->/spi->controller->/g
     s/SPI_MASTER_HALF_DUPLEX/SPI_CONTROLLER_HALF_DUPLEX/g
     /static int syna_spi_request_gpio(/,/^}/ { /#ifdef DEV_MANAGED_API/{
         n
