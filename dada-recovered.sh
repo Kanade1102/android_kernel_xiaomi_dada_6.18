@@ -6,6 +6,7 @@ project=$PWD
 cd "${1:-sources}/port"
 root=$PWD/../recovered
 p=$root/ported
+sed -Ei '/^(ssize_t extra_free_kbytes_(show|store)|int __init mi_wmark_init|void __exit mi_wmark_exit)\(/s/^/static /' "$p/mi_wmark/mi_wmark.c"
 find "$root/ported" "$root/reconstructed" -type f \( -name '*.c' -o -name '*.h' \) -exec sed -i 's/\r$//' {} +
 sed -i 's/strlcpy(/strscpy(/g' "$p/millet_core/millet_core.c"
 sed -i 's/process_exit_probe(void \*data, struct task_struct \*p)/process_exit_probe(void *data, struct task_struct *p, bool group_dead)/' "$p/rss_monitor/rss_monitor.c"

@@ -225,6 +225,28 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.vendor.outcome == 'success' && steps.clang.outputs.cache-primary-key || format('dada-drivers-{0}-{1}', runner.arch, github.run_id) }}
+      - name: Stage matched kernel and module inputs for local packaging
+        if: ${{ steps.vendor.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p kit/modules
+          cp boot.img sources/port/out/gki/{Module.symvers,modules.builtin,include/config/kernel.release} kit/
+          cd sources/port
+          for dir in out/gki-staging out/*mods out/dada src/soc; do
+            test -d "$dir" || continue
+            find "$dir" -type f -name '*.ko' -exec cp --parents -t ../../kit/modules/ {} +
+          done
+          cd ../../kit
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          tar -czf ../dada-618-kit.tar.gz .
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.vendor.outcome == 'success' }}
+        with:
+          name: dada-618-kit
+          path: dada-618-kit.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
       - name: Compare built modules against dada runtime
         if: always()
         run: |

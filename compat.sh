@@ -51,8 +51,27 @@ build "$mi/staging/miev" CONFIG_MIEV=m KCFLAGS="-I$mi/../include -DCONFIG_MIEV_M
 build "$mi/rsmc" CONFIG_CETC_RSMC=m KBUILD_EXTRA_SYMBOLS="$S/Module.symvers" \
     KCFLAGS="-include linux/vmalloc.h -I$S/include -I$S/include/uapi"
 build "$lz" CONFIG_LZ4ASM=m
-build "$codecs/sia91xx" CONFIG_SND_SOC_SIA91XX=m AUDIO_ROOT="$codecs/../.."
-build "$codecs/fs19xx" CONFIG_SND_SOC_FS19XX=m AUDIO_ROOT="$codecs/../.."
+# The auxiliary codecs use shared Xiaomi PA selection, absent in the OP13 machine driver.
+pa=$ROOT/out/smartpa
+mkdir -p "$pa"
+cat > "$pa/Kbuild" <<'EOF'
+obj-m += dada_smartpa.o
+EOF
+{
+    head -5 "$codecs/../sun.c"
+    echo '#include <linux/module.h>'
+    echo '#include <sound/soc.h>'
+    echo 'enum { SMARTPA_NONE, SMARTPA_FS19XX, SMARTPA_SIA91XX, SMARTPA_MAX };'
+    echo 'bool check_smartpa_type(const char *name); int get_smartpa_type(void);'
+    echo 'int set_smartpa_type(const char *name, unsigned int size);'
+    echo 'void set_smartpa_codec(struct device *dev, const char *dai_name);'
+    sed -n '73,74p;76,77p;96,100p;123,124p;2518,2624p' "$codecs/../sun.c" | sed 's/strlcpy(/strscpy(/g'
+    echo 'MODULE_LICENSE("GPL");'
+} > "$pa/dada_smartpa.c"
+build "$pa"
+for codec in sia91xx fs19xx; do
+    build "$codecs/$codec" "CONFIG_SND_SOC_${codec^^}=m" AUDIO_ROOT="$codecs/../.." KBUILD_EXTRA_SYMBOLS="$pa/Module.symvers"
+done
 for mod in miev rsmc_driver lz4asm sia91xx_dlkm sia91xx_tuning_dlkm fs19xx_dlkm; do
     modinfo -F vermagic "out/dada/$mod.ko" | grep '^6\.18\.' || failed=1
 done
