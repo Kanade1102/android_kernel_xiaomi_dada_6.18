@@ -11,6 +11,18 @@ syms="$S/Module.symvers"
 mi=$ROOT/../mi
 touch=$ROOT/../xiaomi/xiaomi/touch-driver
 fp=$mi/drivers/input/fingerprint/mi_fp
+if [[ ${2:-} == power ]]; then
+    power=$ROOT/../power
+    "${KMAKE[@]}" -k -j"$J" M="$power/drivers" CONFIG_XM_POWER_SUPPLY=m \
+        KBUILD_EXTRA_SYMBOLS="$syms $mi/drivers/misc/hwid/Module.symvers" \
+        NOSTDINC_FLAGS="-nostdinc -I$mi/include -I$power/include -I$S/include -I$S/include/uapi" \
+        KCFLAGS="-include $ROOT/out/dada/sun.h -include linux/platform_device.h" modules
+    find "$power/drivers" -name '*.ko' -exec cp -t out/dada/ {} +
+    for mod in mi_thermal_interface gpio-mi-t1 hl7603 mca_common mca_smart_charge bq27z561 sc8581 nuvolta_1652; do
+        modinfo -F vermagic "out/dada/$mod.ko" | grep '^6\.18\.'
+    done
+    exit 0
+fi
 # Both fp_platform.c and fp_driver.c dereference platform_device.
 if ! grep -q '^#include <linux/platform_device.h>' "$fp/fp_driver.h"; then
     sed -i '/^#include <linux\/device.h>/a #include <linux/platform_device.h>' "$fp/fp_driver.h"

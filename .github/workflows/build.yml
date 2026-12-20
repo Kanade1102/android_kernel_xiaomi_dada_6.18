@@ -21,6 +21,21 @@ jobs:
           ref: kernel-source
           path: sources
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: xiaomi-dada/android_kernel_xiaomi_sm8750
+          ref: ade50dd9b8c199a4ea1c5f11daaa92c56e06f065
+          path: sources/power
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /drivers/power/supply/mca/
+            /drivers/gpio/gpio-mi-t1.c
+            /drivers/misc/hl7603.c
+            /drivers/thermal/mi_thermal_interface.c
+            /include/linux/usb/usbpd.h
+      - name: Prepare Xiaomi power and thermal interfaces
+        run: bash power.sh
       - name: Verify local source tree
         working-directory: sources
         run: |
@@ -90,7 +105,12 @@ jobs:
         id: touch
         shell: bash
         run: bash dada.sh /k 2>&1 | tee sources/port/out/xiaomi.log
+      - name: Xiaomi charging, thermal and GPIO
+        id: power
+        shell: bash
+        run: bash dada.sh /k power 2>&1 | tee sources/port/out/power.log
       - name: Qualcomm techpacks and ColorOS WALT dependencies
+        if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
         working-directory: sources/port
         run: |
           cd /k/port
@@ -135,4 +155,5 @@ jobs:
         if: always()
         run: |
           test '${{ steps.touch.outcome }}' = success
+          test '${{ steps.power.outcome }}' = success
           test -f results/missing && test ! -s results/missing
