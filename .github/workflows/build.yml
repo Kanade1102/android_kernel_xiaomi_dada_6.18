@@ -54,6 +54,28 @@ jobs:
           sparse-checkout: |
             drivers/xiaomi
             include/mi_ubt
+      - uses: actions/checkout@v4
+        with:
+          repository: MiCode/Xiaomi_Kernel_OpenSource
+          ref: 370782f6fadd2e9cd25d23dc96a325bcb98470a7
+          path: sources/yupei
+          persist-credentials: false
+          sparse-checkout: |
+            drivers/staging/miev
+            drivers/rsmc
+            drivers/xiaomi/lz4asm
+            include/miev
+      - uses: actions/checkout@v4
+        with:
+          repository: MiCode/vendor_qcom_opensource_audio-kernel
+          ref: 989e737074a8bd415426e9a3327b8b99dce287e5
+          path: sources/codecs
+          persist-credentials: false
+          sparse-checkout: |
+            asoc/codecs/fs19xx
+            asoc/codecs/sia91xx
+      - name: Prepare Xiaomi EROFS partial decompression hook
+        run: bash compat.sh sources prepare
       - name: Prepare Xiaomi power and thermal interfaces
         run: bash power.sh
       - name: Verify local source tree
@@ -102,7 +124,7 @@ jobs:
         id: clang
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: dada-full-${{ runner.arch }}-${{ hashFiles('sources/sources.lock', 'sources/port/tools/config_gki.sh', 'host.sh', 'power.sh', 'extras.sh', 'dada.sh') }}
+          key: dada-full-${{ runner.arch }}-${{ hashFiles('sources/sources.lock', 'sources/port/tools/config_gki.sh', 'host.sh', 'power.sh', 'extras.sh', 'dada.sh', 'compat.sh') }}
           restore-keys: |
             dada-full-${{ runner.arch }}-
             dada-drivers-${{ runner.arch }}-
@@ -142,6 +164,9 @@ jobs:
         if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
         shell: bash
         run: bash extras.sh /k 2>&1 | tee sources/port/out/extras.log
+      - name: Xiaomi MIEV, RSMC, LZ4ASM, FourSemi and SIA
+        shell: bash
+        run: bash compat.sh /k 2>&1 | tee sources/port/out/compat.log
       - name: Publish Xiaomi errors before techpacks
         if: failure()
         uses: actions/upload-artifact@v4
@@ -152,6 +177,7 @@ jobs:
             sources/port/out/xiaomi.log
             sources/port/out/power.log
             sources/port/out/extras.log
+            sources/port/out/compat.log
       - name: Qualcomm techpacks and ColorOS WALT dependencies
         id: vendor
         working-directory: sources/port

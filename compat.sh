@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -eo pipefail
+cd "${1:-sources}/port"
+mi=$PWD/../yupei/drivers
+codecs=$PWD/../codecs/asoc/codecs
+lz=$mi/xiaomi/lz4asm
+if [[ $2 == prepare ]]; then
+    # Xiaomi registers the accelerator only on EROFS, not generic LZ4 callers.
+    hooks=src/common/drivers/android/vendor_hooks.c
+    erofs=src/common/fs/erofs/decompressor.c
+    cp "$lz/lz4armv8/lz4_decompress.h" src/common/include/trace/hooks/
+    if ! grep -q android_vh_lz4_decompress_bypass "$hooks"; then
+        sed -i '/^#include <trace\/hooks\/vendor_hooks.h>/a #include <trace/hooks/lz4_decompress.h>\nEXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_lz4_decompress_bypass);' "$hooks"
+    fi
+    if ! grep -q android_vh_lz4_decompress_bypass "$erofs"; then
+        sed -i '/^#include <linux\/lz4.h>/a #include <trace/hooks/lz4_decompress.h>
+        /bool support_0padding = false, may_inplace = false;/a\
+\tbool accelerated = false;
+        /if (rq->partial_decoding || !support_0padding)/,/^[[:space:]]*else$/c\
+\tif (rq->partial_decoding || !support_0padding) {\n\t\ttrace_android_vh_lz4_decompress_bypass(src + inputmargin, out,\n\t\t\trq->inputsize, rq->outputsize, rq->inplace_io, \&ret, \&accelerated);\n\t\tif (!accelerated)\n\t\t\tret = LZ4_decompress_safe_partial(src + inputmargin, out,\n\t\t\t\trq->inputsize, rq->outputsize, rq->outputsize);\n\t} else' "$erofs"
+    fi
+    grep -q 'trace_android_vh_lz4_decompress_bypass' "$erofs"
+    exit 0
+fi
+source scripts/env.sh
+sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|' "$lz/lz4.c"
+sed -i 's/kernel_neon_begin();/struct user_fpsimd_state state;\n\tkernel_neon_begin(\&state);/;s/kernel_neon_end();/kernel_neon_end(\&state);/' "$lz/lz4armv8/lz4accel.h"
+sed -Ei 's/del_timer_sync\(/timer_delete_sync(/g;s/MODULE_IMPORT_NS\((VFS_[A-Za-z_]+)\)/MODULE_IMPORT_NS("\1")/' "$mi"/rsmc/x801/*.c
+sed -Ei '/^static int sipa_remove\(struct platform_device/,/^}/ {s/^static int /static void /;s/return (0|-ENODEV);/return;/;}' "$codecs/sia91xx/sipa.c"
+sed -i 's/snd_soc_component_get_dapm(/snd_soc_component_to_dapm(/g;s/strlcpy(/strscpy(/g' "$codecs"/{sia91xx/sipa_91xx,fs19xx/fsm_codec}.c
+sed -Ei '/\.llseek[[:space:]]*= no_llseek,/d' "$codecs/fs19xx/fsm_misc.c"
+# The released Kbuild omits three features enabled by fsm-dev.h.
+grep -q 'fsm_firmware.o' "$codecs/fs19xx/Kbuild" || printf '\nfs19xx_dlkm-y += fsm_codec.o fsm_misc.o fsm_firmware.o\n' >> "$codecs/fs19xx/Kbuild"
+failed=0
+build() {
+    local dir=$1
+    shift
+    "${KMAKE[@]}" -k -j"$J" M="$dir" "$@" modules || failed=1
+    find "$dir" -name '*.ko' -exec cp -t out/dada/ {} +
+}
+build "$mi/staging/miev" CONFIG_MIEV=m KCFLAGS="-I$mi/../include -DCONFIG_MIEV_MODULE=1"
+build "$mi/rsmc" CONFIG_CETC_RSMC=m
+build "$lz" CONFIG_LZ4ASM=m
+build "$codecs/sia91xx" CONFIG_SND_SOC_SIA91XX=m AUDIO_ROOT="$codecs/../.."
+build "$codecs/fs19xx" CONFIG_SND_SOC_FS19XX=m AUDIO_ROOT="$codecs/../.."
+for mod in miev rsmc_driver lz4asm sia91xx_dlkm sia91xx_tuning_dlkm fs19xx_dlkm; do
+    modinfo -F vermagic "out/dada/$mod.ko" | grep '^6\.18\.' || failed=1
+done
+exit "$failed"
