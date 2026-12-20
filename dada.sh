@@ -22,6 +22,10 @@ grep -q 'PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_ONSCREENFINGERPRINT,' "$S/include/l
 # Linux 6.18 uses NULL for non-seekable files and no longer has netlink cb_mutex.
 sed -i '/^[[:space:]]*\.llseek = no_llseek,$/d' "$touch/xiaomi/xiaomi_touch_operations.c"
 sed -i '/^[[:space:]]*netlink_cfg\.cb_mutex = NULL;$/d' "$touch/xiaomi/xiaomi_touch_core.c"
+# Synaptics reports press/release through xiaomi_touch_sys.c.
+if ! grep -q '^ccflags-y += -DTOUCH_FOD_SUPPORT$' "$touch/xiaomi/Kbuild"; then
+    printf '\nccflags-y += -DTOUCH_FOD_SUPPORT\n' >> "$touch/xiaomi/Kbuild"
+fi
 # Synaptics uses THP callbacks unconditionally. Keep its struct layout consistent.
 syna=$touch/o2
 if ! grep -q '^ccflags-y += -DTOUCH_THP_SUPPORT$' "$syna/Kbuild"; then
@@ -50,6 +54,9 @@ for dir in "$mi/drivers/misc/hwid" "$mi/drivers/misc" "$fp" "$touch/xiaomi" "$to
         CONFIG_MI_HARDWARE_ID=m CONFIG_FINGERPRINT_MI_FP=m \
         KBUILD_EXTRA_SYMBOLS="$syms" NOSTDINC_FLAGS="-nostdinc -I$mi/include -I$S/include -I$S/include/uapi" \
         KCFLAGS="-include $ROOT/out/dada/sun.h -Wno-error" modules
+    if [[ $dir == "$touch/xiaomi" ]]; then
+        grep -w update_fod_press_status "$dir/Module.symvers"
+    fi
     cp "$dir"/*.ko out/dada/
     syms="$syms $dir/Module.symvers"
 done
