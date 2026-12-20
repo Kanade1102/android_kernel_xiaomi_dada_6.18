@@ -30,6 +30,17 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /drivers/power/supply/mca/
+            /drivers/clk/qcom/*-tuna.c
+            /drivers/clk/qcom/*-kera.c
+            /drivers/interconnect/qcom/tuna.c
+            /drivers/interconnect/qcom/kera.c
+            /drivers/pinctrl/qcom/pinctrl-tuna.c
+            /drivers/pinctrl/qcom/pinctrl-kera.c
+            /drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-niobe.[ch]
+            /include/dt-bindings/clock/*-tuna.h
+            /include/dt-bindings/clock/*-kera.h
+            /include/dt-bindings/interconnect/qcom,tuna.h
+            /include/dt-bindings/interconnect/qcom,kera.h
             /drivers/gpio/gpio-mi-t1.c
             /drivers/misc/hl7603.c
             /drivers/misc/mitee/
@@ -82,6 +93,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             ported/bootinfo
+            ported/xm_power
             ported/dynamic_readahead
             ported/millet_core
             ported/millet_pkg
@@ -199,6 +211,10 @@ jobs:
         if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
         shell: bash
         run: bash dada-recovered.sh /k 2>&1 | tee sources/port/out/recovered.log
+      - name: Stock first-stage Qualcomm variants and Xiaomi power monitor
+        if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
+        shell: bash
+        run: bash first-stage.sh /k 2>&1 | tee sources/port/out/first-stage.log
       - name: Publish Xiaomi errors before techpacks
         if: failure()
         uses: actions/upload-artifact@v4
@@ -211,6 +227,7 @@ jobs:
             sources/port/out/extras.log
             sources/port/out/compat.log
             sources/port/out/recovered.log
+            sources/port/out/first-stage.log
       - name: Qualcomm techpacks and ColorOS WALT dependencies
         id: vendor
         working-directory: sources/port
