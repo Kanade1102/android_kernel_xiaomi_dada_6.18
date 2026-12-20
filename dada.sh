@@ -6,14 +6,23 @@ source scripts/env.sh
 mkdir -p out/dada
 soc_autoconf "$ROOT/out/dada/sun.h"
 syms="$S/Module.symvers"
-for driver in xiaomi o2; do
-    dir="$ROOT/../xiaomi/xiaomi/touch-driver/$driver"
+mi=$ROOT/../mi
+touch=$ROOT/../xiaomi/xiaomi/touch-driver
+fp=$mi/drivers/input/fingerprint/mi_fp
+# platform_driver.remove returns void in 6.18. Leave spi_driver.remove unchanged.
+for file in "$fp/fp_driver.c" "$touch/xiaomi/xiaomi_touch_core.c" "$touch/o2/syna_tcm2.c"; do
+    sed -i -E '/^static int (fp|xiaomi_touch|syna_dev)_remove\(struct platform_device/,/^}/ {s/^static int /static void /;s/return 0;/return;/;}' "$file"
+    grep -Eq '^static void (fp|xiaomi_touch|syna_dev)_remove\(struct platform_device' "$file"
+done
+printf 'obj-m += xiaomi_wifi_gpio.o\n' > "$mi/drivers/misc/Kbuild"
+for dir in "$mi/drivers/misc/hwid" "$mi/drivers/misc" "$fp" "$touch/xiaomi" "$touch/o2"; do
     "${KMAKE[@]}" -j"$J" M="$dir" CONFIG_ARCH_SUN=y CONFIG_TRUSTED_TOUCH=1 \
-        KBUILD_EXTRA_SYMBOLS="$syms" NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi" \
+        CONFIG_MI_HARDWARE_ID=m CONFIG_FINGERPRINT_MI_FP=m \
+        KBUILD_EXTRA_SYMBOLS="$syms" NOSTDINC_FLAGS="-nostdinc -I$mi/include -I$S/include -I$S/include/uapi" \
         KCFLAGS="-include $ROOT/out/dada/sun.h -Wno-error" modules
     cp "$dir"/*.ko out/dada/
     syms="$syms $dir/Module.symvers"
 done
-for mod in xiaomi_touch synaptics_tcm2; do
+for mod in hwid xiaomi_wifi_gpio mi_fp xiaomi_touch synaptics_tcm2; do
     modinfo -F vermagic "out/dada/$mod.ko" | grep '^6\.18\.'
 done

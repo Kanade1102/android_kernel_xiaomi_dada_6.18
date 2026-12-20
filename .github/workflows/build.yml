@@ -29,6 +29,18 @@ jobs:
           path: xiaomi
           sparse-checkout: xiaomi/touch-driver
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: xiaomi-dada/android_kernel_xiaomi_sm8750
+          ref: ade50dd9b8c199a4ea1c5f11daaa92c56e06f065
+          path: mi
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /drivers/input/fingerprint/mi_fp/
+            /drivers/misc/hwid/
+            /drivers/misc/xiaomi_wifi_gpio.c
+            /include/linux/hwid.h
+          persist-credentials: false
       - name: Prepare hosted runner
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
@@ -53,7 +65,7 @@ jobs:
       - name: Qualcomm sun
         working-directory: port
         run: bash scripts/build_soc.sh
-      - name: Xiaomi touch and Synaptics TCM2
+      - name: Xiaomi HWID, fingerprint, WLAN GPIO and touch
         id: touch
         continue-on-error: true
         run: bash dada.sh
