@@ -115,6 +115,18 @@ jobs:
           grep -x CONFIG_ARM64_4K_PAGES=y out/gki/.config
           if grep -E '^CONFIG_(KSU|NOMOUNT|FGETPRIORITY)=y' out/gki/.config; then exit 1; fi
           ccache -s >> "$GITHUB_STEP_SUMMARY"
+      - name: Pack unsigned dada boot v4 (experimental)
+        run: |
+          python3 pack_boot.py sources/port/out/gki/arch/arm64/boot/Image boot.img
+          sha256sum boot.img > boot.img.sha256
+          echo 'Unsigned experimental boot.img only. No vendor modules or boot validation.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dada-boot-unsigned-experimental
+          retention-days: 5
+          path: |
+            boot.img
+            boot.img.sha256
       - name: Qualcomm sun
         working-directory: sources/port
         run: cd /k/port && bash scripts/build_soc.sh
@@ -168,10 +180,23 @@ jobs:
             sed -E 's|.*/||;s/\.ko$//;s/-/_/g' sources/port/out/gki/modules.builtin >> results/built
             LC_ALL=C sort -u -o results/built results/built
           fi
-          LC_ALL=C sort -u dada.modules > results/expected
-          LC_ALL=C comm -23 results/expected results/built > results/missing
-          wc -l results/{built,expected,missing} >> "$GITHUB_STEP_SUMMARY"
-          echo 'Compile diagnostics only. No boot image or OnePlus flash package.' >> "$GITHUB_STEP_SUMMARY"
+          export LC_ALL=C
+          sed 's/-/_/g;s/\r$//' dada.modules | sort -u > results/expected
+          comm -12 results/expected results/built > results/matched
+          comm -23 results/expected results/built > results/missing
+          {
+            echo '### Dada runtime module names (not ABI verification)'
+            wc -l results/{built,expected,matched,missing}
+            echo '```'
+            cat results/missing
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dada-module-coverage
+          retention-days: 5
+          path: results/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
