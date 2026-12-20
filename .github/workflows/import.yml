@@ -1,0 +1,47 @@
+name: Import kernel sources
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require a new source branch
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          git ls-remote --heads origin > "$RUNNER_TEMP/heads"
+          ! grep -q "refs/heads/kernel-source$" "$RUNNER_TEMP/heads" || exit 1
+      - uses: actions/checkout@v4
+        with:
+          repository: palazik/op13_kernel_6.18
+          ref: ddd6fdf70554be3c9fc86321293232638ddba22b
+          path: port
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: xiaomi-dada/android_kernel_xiaomi_sm8750-modules
+          ref: b4e78a867ebdd3a4d340fab4446a87bf99f65a1f
+          path: xiaomi
+          sparse-checkout: xiaomi/touch-driver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: xiaomi-dada/android_kernel_xiaomi_sm8750
+          ref: ade50dd9b8c199a4ea1c5f11daaa92c56e06f065
+          path: mi
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /drivers/input/fingerprint/mi_fp/
+            /drivers/misc/hwid/
+            /drivers/misc/xiaomi_wifi_gpio.c
+            /include/linux/hwid.h
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: xiaomi-dada/android_kernel_xiaomi_sm8750-devicetrees
+          ref: b542442ff9d1e74f6cf1f0b4bd56029725b65398
+          path: devicetree
+          persist-credentials: false
+      - run: bash import.sh
