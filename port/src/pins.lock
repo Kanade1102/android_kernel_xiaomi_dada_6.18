@@ -1,0 +1,11 @@
+ref_8550	branch:main	ab67928a076e8e362ce5941b0fcdd115a2f7870b
+src/msm8750	branch:oneplus/sm8750_b_16.0.0_oneplus_13	6028f47faddaa27700f8dd3a1d83906ea8f27170
+src/common	commit:32ad3c73f56946fe24e5d5c8a52c197b171d0692	32ad3c73f56946fe24e5d5c8a52c197b171d0692
+src/soc	ref8550:provenance/soc-baseline.json:upstream_revision	fc30e54174d254ff7f33622a9278e4435f6718d2
+src/mods8850	ref8550:provenance/upstreams.json:qualcomm-modules	5ab2a689ff87d7d28c511f1762cf41c1b90d965a
+src/mods8750	branch:oneplus/sm8750_b_16.0.0_oneplus_13	d50b305f7da9e14715a25120a4ac7b1a4b8b97c3
+src/mkbootimg	branch:main-kernel-build-2024	f5c284e8998dd8a085cf027bb518b6c2b84cf744
+src/hmbird	branch:main	32a0b0273db9384a32d97da8629c2b2e2e248566
+src/AnyKernel3	branch:master	41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+src/AnyKernel3-arm64	branch:arm64-tools	cc7d2cee9b1b4298f6ab8666eb4486dea342748c
+src/touch-drivers	tag:LA.VENDOR.15.4.0.r1-*-pakala.QSSI*	a7843e673eca6bca9a9b0d57a43d7b11e8653418
