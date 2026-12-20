@@ -49,19 +49,45 @@ jobs:
           sudo chmod 600 /mnt/dada.swap
           sudo mkswap /mnt/dada.swap
           sudo swapon /mnt/dada.swap
-      - name: LLVM 22, pahole and Rust
-        run: bash -e host.sh
-      - name: Fetch ACK 6.18.68 and Qualcomm sources
+      - uses: actions/cache/restore@v4
+        id: tools
+        with:
+          path: ~/host-tools
+          key: host-noble-${{ runner.arch }}-${{ hashFiles('host.sh') }}
+      - name: Install toolchain and fetch kernel sources in parallel
+        run: |
+          (cd port && bash scripts/fetch.sh) &
+          fetch_pid=$!
+          bash -e host.sh
+          wait "$fetch_pid"
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: ~/host-tools
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+      - name: Configure ACK 6.18.68
         working-directory: port
         run: |
-          bash scripts/fetch.sh
           sed -i 's/-e KSU -e NOMOUNT -e FGETPRIORITY/-d KSU -d NOMOUNT -d FGETPRIORITY/;s/CMDLINE_EXTEND KSU NOMOUNT FGETPRIORITY /CMDLINE_EXTEND /' tools/config_gki.sh
+      - uses: actions/cache/restore@v4
+        id: clang
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: dada-llvm22-${{ runner.arch }}-${{ hashFiles('port/src/pins.lock', 'port/tools/config_gki.sh', 'host.sh') }}
+          restore-keys: dada-llvm22-${{ runner.arch }}-
       - name: Compile arm64 4K kernel
         working-directory: port
         run: |
           bash scripts/build_gki.sh
           grep -x CONFIG_ARM64_4K_PAGES=y out/gki/.config
-          ! grep -E '^CONFIG_(KSU|NOMOUNT|FGETPRIORITY)=y' out/gki/.config
+          if grep -E '^CONFIG_(KSU|NOMOUNT|FGETPRIORITY)=y' out/gki/.config; then exit 1; fi
+          ccache -s >> "$GITHUB_STEP_SUMMARY"
+      # Preserve GKI objects even when a downstream vendor driver fails.
+      - uses: actions/cache/save@v4
+        if: steps.clang.outputs.cache-hit != 'true'
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.clang.outputs.cache-primary-key }}
       - name: Qualcomm sun
         working-directory: port
         run: bash scripts/build_soc.sh
