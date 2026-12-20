@@ -1,0 +1,97 @@
+name: Dada ColorOS 6.18 bring-up
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      OP13_PERF: '0'
+      OP13_LOGGER: '0'
+      OP13_MEMCOMP: '0'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 5G
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: palazik/op13_kernel_6.18
+          ref: ddd6fdf70554be3c9fc86321293232638ddba22b
+          path: port
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: xiaomi-dada/android_kernel_xiaomi_sm8750-modules
+          ref: b4e78a867ebdd3a4d340fab4446a87bf99f65a1f
+          path: xiaomi
+          sparse-checkout: xiaomi/touch-driver
+          persist-credentials: false
+      - name: Prepare hosted runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
+          df -h / /mnt
+          sudo fallocate -l 12G /mnt/dada.swap
+          sudo chmod 600 /mnt/dada.swap
+          sudo mkswap /mnt/dada.swap
+          sudo swapon /mnt/dada.swap
+      - name: LLVM 22, pahole and Rust
+        run: bash -e host.sh
+      - name: Fetch ACK 6.18.68 and Qualcomm sources
+        working-directory: port
+        run: |
+          bash scripts/fetch.sh
+          sed -i 's/-e KSU -e NOMOUNT -e FGETPRIORITY/-d KSU -d NOMOUNT -d FGETPRIORITY/;s/CMDLINE_EXTEND KSU NOMOUNT FGETPRIORITY /CMDLINE_EXTEND /' tools/config_gki.sh
+      - name: Compile arm64 4K kernel
+        working-directory: port
+        run: |
+          bash scripts/build_gki.sh
+          grep -x CONFIG_ARM64_4K_PAGES=y out/gki/.config
+          ! grep -E '^CONFIG_(KSU|NOMOUNT|FGETPRIORITY)=y' out/gki/.config
+      - name: Qualcomm sun
+        working-directory: port
+        run: bash scripts/build_soc.sh
+      - name: Xiaomi touch and Synaptics TCM2
+        id: touch
+        continue-on-error: true
+        run: bash dada.sh
+      - name: Qualcomm techpacks and ColorOS WALT dependencies
+        working-directory: port
+        run: |
+          bash scripts/build_tp.sh
+          bash scripts/build_oplus.sh
+          bash scripts/build_extra.sh
+          bash scripts/build_vendor.sh
+      - name: Compare built modules against dada runtime
+        if: always()
+        run: |
+          mkdir -p results
+          cd port
+          shopt -s nullglob
+          mkdir -p out/gki-staging out/dada src/soc
+          dirs=(out/gki-staging/ out/*mods/ out/dada/ src/soc/)
+          find "${dirs[@]}" -type f -name '*.ko' -printf '%f\n' | sed 's/\.ko$//;s/-/_/g' | LC_ALL=C sort -u > ../results/built
+          LC_ALL=C sort -u ../dada.modules > ../results/expected
+          LC_ALL=C comm -23 ../results/expected ../results/built > ../results/missing
+          wc -l ../results/{built,expected,missing} >> "$GITHUB_STEP_SUMMARY"
+          echo 'Compile diagnostics only. No boot image or OnePlus flash package.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dada-618-diagnostics
+          retention-days: 5
+          path: |
+            results/
+            port/src/pins.lock
+            port/out/**/*.log
+            port/out/gki/arch/arm64/boot/Image
+            port/out/gki/Module.symvers
+            port/out/dada/*.ko
+            port/out/waltmods/*.ko
+      - name: Require Xiaomi driver build and module coverage
+        if: always()
+        run: |
+          test '${{ steps.touch.outcome }}' = success
+          test -f results/missing && test ! -s results/missing
