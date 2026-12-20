@@ -28,6 +28,10 @@ jobs:
           test -s port/src/pins.lock
           test -f port/src/common/Makefile
           test -f port/src/soc/Makefile
+          # SoC is a subtree, not a Git checkout. Keep generated paths relative to it.
+          helper=port/ref_8550/kernel-6.18/k618_soc_kbuild.py
+          sed -i 's|{soc}/.git/info/exclude|{soc}/.gitignore|' "$helper"
+          grep -Fq 'ex = f"{soc}/.gitignore"' "$helper"
           test -d devicetree/qcom
           git rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
           # HMBird patches are relative to ACK, now a subdirectory of the source repo.
