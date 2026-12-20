@@ -13,6 +13,12 @@ fi
 panel=src/soc/include/linux/soc/qcom/panel_event_notifier.h
 power=../power/drivers
 mca=$power/power/supply/mca
+monitor=$mca/mca_hardware_monitor
+cp ../fan/drivers/power/supply/mca/mca_hardware_monitor/mca_pwm_fan.c "$monitor/"
+sed -i 's/struct mca_hwid \*/struct mca_hwid_info */;s/pwm_apply_state(/pwm_apply_might_sleep(/
+s/devm_gpio_request(ctx->dev, ctx->shifter_en_gpio,/devm_gpio_request_one(ctx->dev, ctx->shifter_en_gpio, GPIOF_OUT_INIT_LOW,/
+/ret = gpio_direction_output(ctx->shifter_en_gpio, 0);/,/^\s*}/d' "$monitor/mca_pwm_fan.c"
+grep -q 'mca_pwm_fan.o' "$monitor/Kbuild" || printf '\nobj-$(CONFIG_XM_POWER_SUPPLY) += mca_pwm_fan.o\n' >> "$monitor/Kbuild"
 # Give the thermal listener its own slot before building the notifier provider.
 if ! grep -q PANEL_EVENT_NOTIFIER_CLIENT_THERMAL "$panel"; then
     sed -i '/PANEL_EVENT_NOTIFIER_CLIENT_MAX$/i\	PANEL_EVENT_NOTIFIER_CLIENT_THERMAL,' "$panel"

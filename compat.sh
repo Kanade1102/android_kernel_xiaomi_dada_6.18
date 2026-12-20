@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 set -eo pipefail
+project=$PWD
 cd "${1:-sources}/port"
 mi=$PWD/../yupei/drivers
 codecs=$PWD/../codecs/asoc/codecs
 lz=$mi/xiaomi/lz4asm
+find "$mi/rsmc" "$mi/staging/miev" "$lz" "$codecs/fs19xx" "$codecs/sia91xx" -name '*.c' -exec sed -i 's/\r$//' {} +
 if [[ $2 == prepare ]]; then
     # Xiaomi registers the accelerator only on EROFS, not generic LZ4 callers.
     hooks=src/common/drivers/android/vendor_hooks.c
@@ -23,7 +25,10 @@ if [[ $2 == prepare ]]; then
     grep -q 'trace_android_vh_lz4_decompress_bypass' "$erofs"
     exit 0
 fi
-source scripts/env.sh
+sed -Ei 's/^(int get_integer_size|int write_buf_inner|bool check_work)\(/static \1(/' "$mi"/staging/miev/*.c
+sed -i 's/^int lz4_decompress_asm_select(/static int lz4_decompress_asm_select(/' "$lz/lz4armv8/lz4accel.c"
+sed -i 's/GPIOF_DIR_IN/GPIOF_IN/g;s/SND_SOC_DAIFMT_CBS_CFS/SND_SOC_DAIFMT_CBC_CFC/g' "$codecs"/sia91xx/*.c
+sed -i '/^#define MIN(a, b)/d' "$codecs/fs19xx/fsm-dev.h"
 sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|' "$lz/lz4.c"
 sed -i 's/kernel_neon_begin();/struct user_fpsimd_state state;\n\tkernel_neon_begin(\&state);/;s/kernel_neon_end();/kernel_neon_end(\&state);/' "$lz/lz4armv8/lz4accel.h"
 sed -Ei 's/del_timer_sync\(/timer_delete_sync(/g;s/MODULE_IMPORT_NS\((VFS_[A-Za-z_]+)\)/MODULE_IMPORT_NS("\1")/' "$mi"/rsmc/x801/*.c
@@ -32,6 +37,9 @@ sed -i 's/snd_soc_component_get_dapm(/snd_soc_component_to_dapm(/g;s/strlcpy(/st
 sed -Ei '/\.llseek[[:space:]]*= no_llseek,/d' "$codecs/fs19xx/fsm_misc.c"
 # The released Kbuild omits three features enabled by fsm-dev.h.
 grep -q 'fsm_firmware.o' "$codecs/fs19xx/Kbuild" || printf '\nfs19xx_dlkm-y += fsm_codec.o fsm_misc.o fsm_firmware.o\n' >> "$codecs/fs19xx/Kbuild"
+bash "$project/prototypes.sh" "$mi"/rsmc/*.c "$mi"/rsmc/x801/*.c "$codecs"/{fs19xx,sia91xx}/*.c
+if [[ $2 == adapt ]]; then exit 0; fi
+source scripts/env.sh
 failed=0
 build() {
     local dir=$1
@@ -40,7 +48,8 @@ build() {
     find "$dir" -name '*.ko' -exec cp -t out/dada/ {} +
 }
 build "$mi/staging/miev" CONFIG_MIEV=m KCFLAGS="-I$mi/../include -DCONFIG_MIEV_MODULE=1"
-build "$mi/rsmc" CONFIG_CETC_RSMC=m
+build "$mi/rsmc" CONFIG_CETC_RSMC=m KBUILD_EXTRA_SYMBOLS="$S/Module.symvers" \
+    KCFLAGS="-include linux/vmalloc.h -I$S/include -I$S/include/uapi"
 build "$lz" CONFIG_LZ4ASM=m
 build "$codecs/sia91xx" CONFIG_SND_SOC_SIA91XX=m AUDIO_ROOT="$codecs/../.."
 build "$codecs/fs19xx" CONFIG_SND_SOC_FS19XX=m AUDIO_ROOT="$codecs/../.."

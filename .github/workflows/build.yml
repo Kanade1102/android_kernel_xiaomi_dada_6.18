@@ -74,6 +74,33 @@ jobs:
           sparse-checkout: |
             asoc/codecs/fs19xx
             asoc/codecs/sia91xx
+      - uses: actions/checkout@v4
+        with:
+          repository: klarnet2009/dada-closed-modules
+          ref: 3c6328d3485aa7a630fe39af99f5a7d3e6e4f58e
+          path: sources/recovered
+          persist-credentials: false
+          sparse-checkout: |
+            ported/bootinfo
+            ported/dynamic_readahead
+            ported/millet_core
+            ported/millet_pkg
+            ported/millet_hs
+            ported/millet_sig
+            ported/rss_monitor
+            ported/miicmpfilter
+            ported/mi_wmark
+            ported/perf_actuator
+            reconstructed/scene_swappiness
+            reconstructed/cameralog
+      - uses: actions/checkout@v4
+        with:
+          repository: Sponmer/android_kernel_xiaomi_sm8750
+          ref: e8f3a50d336ec199dceb7985bef545e1dd547a08
+          path: sources/fan
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /drivers/power/supply/mca/mca_hardware_monitor/mca_pwm_fan.c
       - name: Prepare Xiaomi EROFS partial decompression hook
         run: bash compat.sh sources prepare
       - name: Prepare Xiaomi power and thermal interfaces
@@ -165,8 +192,13 @@ jobs:
         shell: bash
         run: bash extras.sh /k 2>&1 | tee sources/port/out/extras.log
       - name: Xiaomi MIEV, RSMC, LZ4ASM, FourSemi and SIA
+        if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
         shell: bash
         run: bash compat.sh /k 2>&1 | tee sources/port/out/compat.log
+      - name: Dada recovered drivers (compile only)
+        if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
+        shell: bash
+        run: bash dada-recovered.sh /k 2>&1 | tee sources/port/out/recovered.log
       - name: Publish Xiaomi errors before techpacks
         if: failure()
         uses: actions/upload-artifact@v4
@@ -178,6 +210,7 @@ jobs:
             sources/port/out/power.log
             sources/port/out/extras.log
             sources/port/out/compat.log
+            sources/port/out/recovered.log
       - name: Qualcomm techpacks and ColorOS WALT dependencies
         id: vendor
         working-directory: sources/port

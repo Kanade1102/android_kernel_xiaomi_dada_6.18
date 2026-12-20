@@ -18,7 +18,7 @@ if [[ ${2:-} == power ]]; then
         NOSTDINC_FLAGS="-nostdinc -I$mi/include -I$power/include -I$S/include -I$S/include/uapi" \
         KCFLAGS="-include $ROOT/out/dada/sun.h -include linux/platform_device.h" modules
     find "$power/drivers" -name '*.ko' -exec cp -t out/dada/ {} +
-    for mod in mi_thermal_interface gpio-mi-t1 hl7603 mca_common mca_smart_charge bq27z561 sc8581 nuvolta_1652; do
+    for mod in mi_thermal_interface gpio-mi-t1 hl7603 mca_common mca_smart_charge bq27z561 sc8581 nuvolta_1652 mca_pwm_fan; do
         modinfo -F vermagic "out/dada/$mod.ko" | grep '^6\.18\.'
     done
     exit 0
