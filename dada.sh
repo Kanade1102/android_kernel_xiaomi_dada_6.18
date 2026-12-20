@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 set -eo pipefail
-cd sources/port
+cd "${1:-sources}/port"
 source scripts/env.sh
 mkdir -p out/dada
 soc_autoconf "$ROOT/out/dada/sun.h"
@@ -11,6 +11,14 @@ syms="$S/Module.symvers"
 mi=$ROOT/../mi
 touch=$ROOT/../xiaomi/xiaomi/touch-driver
 fp=$mi/drivers/input/fingerprint/mi_fp
+# Both fp_platform.c and fp_driver.c dereference platform_device.
+if ! grep -q '^#include <linux/platform_device.h>' "$fp/fp_driver.h"; then
+    sed -i '/^#include <linux\/device.h>/a #include <linux/platform_device.h>' "$fp/fp_driver.h"
+fi
+# mi_fp registers on the primary panel; use the matching sun client slot.
+sed -i 's/PANEL_EVENT_NOTIFIER_CLIENT_FINGERPRINT,/PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_ONSCREENFINGERPRINT,/' "$fp/fp_driver.c"
+grep -q '^#include <linux/platform_device.h>' "$fp/fp_driver.h"
+grep -q 'PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_ONSCREENFINGERPRINT,' "$S/include/linux/soc/qcom/panel_event_notifier.h"
 # platform_driver.remove returns void in 6.18. Leave spi_driver.remove unchanged.
 for file in "$fp/fp_driver.c" "$touch/xiaomi/xiaomi_touch_core.c" "$touch/o2/syna_tcm2.c"; do
     sed -i -E '/^static int (fp|xiaomi_touch|syna_dev)_remove\(struct platform_device/,/^}/ {s/^static int /static void /;s/return 0;/return;/;}' "$file"

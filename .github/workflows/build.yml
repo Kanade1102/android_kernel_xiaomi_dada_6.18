@@ -40,6 +40,9 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
           df -h / /mnt
+          # WLAN repeats absolute include paths until /bin/sh hits MAX_ARG_STRLEN.
+          sudo mkdir /k
+          sudo mount --bind "$GITHUB_WORKSPACE/sources" /k
           sudo fallocate -l 12G /mnt/dada.swap
           sudo chmod 600 /mnt/dada.swap
           sudo mkswap /mnt/dada.swap
@@ -69,6 +72,7 @@ jobs:
       - name: Compile arm64 4K kernel
         working-directory: sources/port
         run: |
+          cd /k/port
           bash scripts/build_gki.sh
           grep -x CONFIG_ARM64_4K_PAGES=y out/gki/.config
           if grep -E '^CONFIG_(KSU|NOMOUNT|FGETPRIORITY)=y' out/gki/.config; then exit 1; fi
@@ -81,14 +85,15 @@ jobs:
           key: ${{ steps.clang.outputs.cache-primary-key }}
       - name: Qualcomm sun
         working-directory: sources/port
-        run: bash scripts/build_soc.sh
+        run: cd /k/port && bash scripts/build_soc.sh
       - name: Xiaomi HWID, fingerprint, WLAN GPIO and touch
         id: touch
         shell: bash
-        run: bash dada.sh 2>&1 | tee sources/port/out/xiaomi.log
+        run: bash dada.sh /k 2>&1 | tee sources/port/out/xiaomi.log
       - name: Qualcomm techpacks and ColorOS WALT dependencies
         working-directory: sources/port
         run: |
+          cd /k/port
           bash scripts/build_tp.sh
           bash scripts/build_oplus.sh
           bash scripts/build_extra.sh
@@ -103,6 +108,10 @@ jobs:
           dirs=(out/gki-staging/ out/*mods/ out/dada/ src/soc/)
           find "${dirs[@]}" -type f -name '*.ko' -printf '%f\n' | sed 's/\.ko$//;s/-/_/g' | LC_ALL=C sort -u > ../../results/built
           cd ../..
+          if test -f sources/port/out/gki/modules.builtin; then
+            sed -E 's|.*/||;s/\.ko$//;s/-/_/g' sources/port/out/gki/modules.builtin >> results/built
+            LC_ALL=C sort -u -o results/built results/built
+          fi
           LC_ALL=C sort -u dada.modules > results/expected
           LC_ALL=C comm -23 results/expected results/built > results/missing
           wc -l results/{built,expected,missing} >> "$GITHUB_STEP_SUMMARY"
@@ -116,6 +125,8 @@ jobs:
             results/
             sources/sources.lock
             sources/port/out/**/*.log
+            sources/port/out/vendor-log/failed.txt
+            sources/port/out/gki/modules.builtin
             sources/port/out/gki/arch/arm64/boot/Image
             sources/port/out/gki/Module.symvers
             sources/port/out/dada/*.ko
