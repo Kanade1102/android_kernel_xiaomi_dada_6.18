@@ -22,6 +22,23 @@ grep -q 'PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_ONSCREENFINGERPRINT,' "$S/include/l
 # Linux 6.18 uses NULL for non-seekable files and no longer has netlink cb_mutex.
 sed -i '/^[[:space:]]*\.llseek = no_llseek,$/d' "$touch/xiaomi/xiaomi_touch_operations.c"
 sed -i '/^[[:space:]]*netlink_cfg\.cb_mutex = NULL;$/d' "$touch/xiaomi/xiaomi_touch_core.c"
+# Synaptics uses THP callbacks unconditionally. Keep its struct layout consistent.
+syna=$touch/o2
+if ! grep -q '^ccflags-y += -DTOUCH_THP_SUPPORT$' "$syna/Kbuild"; then
+    printf '\nccflags-y += -DTOUCH_THP_SUPPORT\n' >> "$syna/Kbuild"
+fi
+sed -i '1{/^#if defined(TOUCH_PLATFORM_XRING)/i #include <linux/vmalloc.h>\n#include <linux/spi/spi.h>
+}' "$syna/syna_xiaomi_driver.c"
+# Managed GPIO requests set direction at acquisition and release on detach.
+sed -i '
+    s/spi->master->/spi->controller->/g
+    s/SPI_MASTER_HALF_DUPLEX/SPI_CONTROLLER_HALF_DUPLEX/g
+    /static int syna_spi_request_gpio(/,/^}/ { /#ifdef DEV_MANAGED_API/{
+        n
+        s/retval = devm_gpio_request(dev, gpio, label);/return devm_gpio_request_one(dev, gpio,\n\t\t\t!dir ? GPIOF_IN : (state ? GPIOF_OUT_INIT_HIGH : GPIOF_OUT_INIT_LOW), label);/
+        s/gpio_free(gpio);/return 0;/
+    } }
+' "$syna/syna_tcm2_platform_spi.c"
 # platform_driver.remove returns void in 6.18. Leave spi_driver.remove unchanged.
 for file in "$fp/fp_driver.c" "$touch/xiaomi/xiaomi_touch_core.c" "$touch/o2/syna_tcm2.c"; do
     sed -i -E '/^static int (fp|xiaomi_touch|syna_dev)_remove\(struct platform_device/,/^}/ {s/^static int /static void /;s/return 0;/return;/;}' "$file"
