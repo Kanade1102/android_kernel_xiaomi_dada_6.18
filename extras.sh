@@ -9,6 +9,7 @@ tee=$ROOT/../power/drivers/misc/mitee
 mi=$ROOT/../micode/drivers/xiaomi
 sed -Ei 's/SND_SOC_DAIFMT_CBS_CFS/SND_SOC_DAIFMT_CBC_CFC/g; /^(unsigned )?int cs35l43_(component_write|component_read|apply_calibration)\(/s/^/static /' "$amp/cs35l43.c"
 sed -i 's/asoc_rtd_to_codec(/snd_soc_rtd_to_codec(/g;s/struct snd_compr_tstamp /struct snd_compr_tstamp64 /g' "$amp"/wm_adsp.{c,h}
+sed -i 's/switch (cs_dsp->fw_ver)/switch (cs_dsp->wmfw_ver)/' "$amp/wm_adsp.c"
 sed -i '/exe_file = rcu_dereference(mm->exe_file);/,/exe_file = NULL;/c\
 \texe_file = get_file_rcu(\&mm->exe_file);' "$tee/optee_call.c"
 # Keep the file reference that owns the block device until the final flush.
