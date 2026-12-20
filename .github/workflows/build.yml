@@ -38,6 +38,7 @@ jobs:
             /drivers/pinctrl/qcom/pinctrl-kera.c
             /drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-niobe.[ch]
             /include/dt-bindings/clock/*-tuna.h
+            /include/dt-bindings/clock/qcom,tcsrcc-sun.h
             /include/dt-bindings/clock/*-kera.h
             /include/dt-bindings/interconnect/qcom,tuna.h
             /include/dt-bindings/interconnect/qcom,kera.h

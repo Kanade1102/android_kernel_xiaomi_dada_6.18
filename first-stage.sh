@@ -22,6 +22,12 @@ for clk in cambistmclkcc dispcc tcsrcc; do add clk/qcom "$clk-tuna"; done
 add phy/qualcomm phy-qcom-ufs-qmp-v4-niobe
 cp ../power/drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-niobe.h "$work/"
 sed -i 's/\.remove_new =/.remove =/' "$work"/pinctrl-*.c
+sed -i 's/qcom_cc_really_probe(pdev,/qcom_cc_really_probe(\&pdev->dev,/' "$work"/*cc-*.c
+# Xiaomi's Pongo OLE names alias ELU. ACK calls the GDSC flag SKIP_DIS.
+sed -i 's/PONGO_OLE/PONGO_ELU/g; s/pongo_ole/pongo_elu/g; s/HW_CTRL_SKIP_DIS/SKIP_DIS/g' "$work/dispcc-tuna.c"
+# Tuna uses Xiaomi's extended Sun clock IDs, not the four-entry ACK binding.
+cp ../power/include/dt-bindings/clock/qcom,tcsrcc-sun.h "$work/tcsrcc-tuna.h"
+sed -i 's|<dt-bindings/clock/qcom,tcsrcc-sun.h>|"tcsrcc-tuna.h"|' "$work/tcsrcc-tuna.c"
 
 # Use the exported ACK accounting implementation, not Xiaomi's private copy.
 cp ../recovered/ported/xm_power/xm_power.[ch] "$work/"
