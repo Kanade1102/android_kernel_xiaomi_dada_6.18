@@ -32,8 +32,28 @@ jobs:
             /drivers/power/supply/mca/
             /drivers/gpio/gpio-mi-t1.c
             /drivers/misc/hl7603.c
+            /drivers/misc/mitee/
             /drivers/thermal/mi_thermal_interface.c
             /include/linux/usb/usbpd.h
+      - uses: actions/checkout@v4
+        with:
+          repository: xiaomi-dada/android_kernel_xiaomi_sm8750-modules
+          ref: b4e78a867ebdd3a4d340fab4446a87bf99f65a1f
+          path: sources/audio
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /qcom/opensource/audio-kernel/asoc/codecs/cs35l43/
+            /qcom/opensource/audio-kernel/include/asoc/cs35l43.h
+      - uses: actions/checkout@v4
+        with:
+          repository: MiCode/Xiaomi_Kernel_OpenSource
+          ref: afb5a488a44e7e980b2ef7b4c145703cfcb7aac5
+          path: sources/micode
+          persist-credentials: false
+          sparse-checkout: |
+            drivers/xiaomi
+            include/mi_ubt
       - name: Prepare Xiaomi power and thermal interfaces
         run: bash power.sh
       - name: Verify local source tree
@@ -109,6 +129,10 @@ jobs:
         id: power
         shell: bash
         run: bash dada.sh /k power 2>&1 | tee sources/port/out/power.log
+      - name: Dada CS35L43, MiTEE and Xiaomi diagnostics
+        if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
+        shell: bash
+        run: bash extras.sh /k 2>&1 | tee sources/port/out/extras.log
       - name: Qualcomm techpacks and ColorOS WALT dependencies
         if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
         working-directory: sources/port
