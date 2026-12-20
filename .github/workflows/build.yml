@@ -18,29 +18,20 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: palazik/op13_kernel_6.18
-          ref: ddd6fdf70554be3c9fc86321293232638ddba22b
-          path: port
+          ref: kernel-source
+          path: sources
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: xiaomi-dada/android_kernel_xiaomi_sm8750-modules
-          ref: b4e78a867ebdd3a4d340fab4446a87bf99f65a1f
-          path: xiaomi
-          sparse-checkout: xiaomi/touch-driver
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: xiaomi-dada/android_kernel_xiaomi_sm8750
-          ref: ade50dd9b8c199a4ea1c5f11daaa92c56e06f065
-          path: mi
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /drivers/input/fingerprint/mi_fp/
-            /drivers/misc/hwid/
-            /drivers/misc/xiaomi_wifi_gpio.c
-            /include/linux/hwid.h
-          persist-credentials: false
+      - name: Verify local source tree
+        working-directory: sources
+        run: |
+          test -s sources.lock
+          test -s port/src/pins.lock
+          test -f port/src/common/Makefile
+          test -f port/src/soc/Makefile
+          test -d devicetree/qcom
+          git rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
+          # HMBird patches are relative to ACK, now a subdirectory of the source repo.
+          sed -i 's|git -C "$C" apply |git -C "$ROOT/.." apply --directory=port/src/common |g' port/tools/prep_common.sh
       - name: Prepare hosted runner
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
@@ -54,29 +45,25 @@ jobs:
         with:
           path: ~/host-tools
           key: host-noble-${{ runner.arch }}-${{ hashFiles('host.sh') }}
-      - name: Install toolchain and fetch kernel sources in parallel
-        run: |
-          (cd port && bash scripts/fetch.sh) &
-          fetch_pid=$!
-          bash -e host.sh
-          wait "$fetch_pid"
+      - name: Install toolchain
+        run: bash -e host.sh
       - uses: actions/cache/save@v4
         if: steps.tools.outputs.cache-hit != 'true'
         with:
           path: ~/host-tools
           key: ${{ steps.tools.outputs.cache-primary-key }}
       - name: Configure ACK 6.18.68
-        working-directory: port
+        working-directory: sources/port
         run: |
           sed -i 's/-e KSU -e NOMOUNT -e FGETPRIORITY/-d KSU -d NOMOUNT -d FGETPRIORITY/;s/CMDLINE_EXTEND KSU NOMOUNT FGETPRIORITY /CMDLINE_EXTEND /' tools/config_gki.sh
       - uses: actions/cache/restore@v4
         id: clang
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: dada-llvm22-${{ runner.arch }}-${{ hashFiles('port/src/pins.lock', 'port/tools/config_gki.sh', 'host.sh') }}
+          key: dada-llvm22-${{ runner.arch }}-${{ hashFiles('sources/sources.lock', 'sources/port/tools/config_gki.sh', 'host.sh') }}
           restore-keys: dada-llvm22-${{ runner.arch }}-
       - name: Compile arm64 4K kernel
-        working-directory: port
+        working-directory: sources/port
         run: |
           bash scripts/build_gki.sh
           grep -x CONFIG_ARM64_4K_PAGES=y out/gki/.config
@@ -89,14 +76,14 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.clang.outputs.cache-primary-key }}
       - name: Qualcomm sun
-        working-directory: port
+        working-directory: sources/port
         run: bash scripts/build_soc.sh
       - name: Xiaomi HWID, fingerprint, WLAN GPIO and touch
         id: touch
         continue-on-error: true
         run: bash dada.sh
       - name: Qualcomm techpacks and ColorOS WALT dependencies
-        working-directory: port
+        working-directory: sources/port
         run: |
           bash scripts/build_tp.sh
           bash scripts/build_oplus.sh
@@ -106,14 +93,15 @@ jobs:
         if: always()
         run: |
           mkdir -p results
-          cd port
+          cd sources/port
           shopt -s nullglob
           mkdir -p out/gki-staging out/dada src/soc
           dirs=(out/gki-staging/ out/*mods/ out/dada/ src/soc/)
-          find "${dirs[@]}" -type f -name '*.ko' -printf '%f\n' | sed 's/\.ko$//;s/-/_/g' | LC_ALL=C sort -u > ../results/built
-          LC_ALL=C sort -u ../dada.modules > ../results/expected
-          LC_ALL=C comm -23 ../results/expected ../results/built > ../results/missing
-          wc -l ../results/{built,expected,missing} >> "$GITHUB_STEP_SUMMARY"
+          find "${dirs[@]}" -type f -name '*.ko' -printf '%f\n' | sed 's/\.ko$//;s/-/_/g' | LC_ALL=C sort -u > ../../results/built
+          cd ../..
+          LC_ALL=C sort -u dada.modules > results/expected
+          LC_ALL=C comm -23 results/expected results/built > results/missing
+          wc -l results/{built,expected,missing} >> "$GITHUB_STEP_SUMMARY"
           echo 'Compile diagnostics only. No boot image or OnePlus flash package.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -122,12 +110,12 @@ jobs:
           retention-days: 5
           path: |
             results/
-            port/src/pins.lock
-            port/out/**/*.log
-            port/out/gki/arch/arm64/boot/Image
-            port/out/gki/Module.symvers
-            port/out/dada/*.ko
-            port/out/waltmods/*.ko
+            sources/sources.lock
+            sources/port/out/**/*.log
+            sources/port/out/gki/arch/arm64/boot/Image
+            sources/port/out/gki/Module.symvers
+            sources/port/out/dada/*.ko
+            sources/port/out/waltmods/*.ko
       - name: Require Xiaomi driver build and module coverage
         if: always()
         run: |

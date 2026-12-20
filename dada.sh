@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 set -eo pipefail
-cd port
+cd sources/port
 source scripts/env.sh
 mkdir -p out/dada
 soc_autoconf "$ROOT/out/dada/sun.h"
