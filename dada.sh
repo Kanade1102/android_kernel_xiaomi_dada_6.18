@@ -19,6 +19,9 @@ fi
 sed -i 's/PANEL_EVENT_NOTIFIER_CLIENT_FINGERPRINT,/PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_ONSCREENFINGERPRINT,/' "$fp/fp_driver.c"
 grep -q '^#include <linux/platform_device.h>' "$fp/fp_driver.h"
 grep -q 'PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_ONSCREENFINGERPRINT,' "$S/include/linux/soc/qcom/panel_event_notifier.h"
+# Linux 6.18 uses NULL for non-seekable files and no longer has netlink cb_mutex.
+sed -i '/^[[:space:]]*\.llseek = no_llseek,$/d' "$touch/xiaomi/xiaomi_touch_operations.c"
+sed -i '/^[[:space:]]*netlink_cfg\.cb_mutex = NULL;$/d' "$touch/xiaomi/xiaomi_touch_core.c"
 # platform_driver.remove returns void in 6.18. Leave spi_driver.remove unchanged.
 for file in "$fp/fp_driver.c" "$touch/xiaomi/xiaomi_touch_core.c" "$touch/o2/syna_tcm2.c"; do
     sed -i -E '/^static int (fp|xiaomi_touch|syna_dev)_remove\(struct platform_device/,/^}/ {s/^static int /static void /;s/return 0;/return;/;}' "$file"
