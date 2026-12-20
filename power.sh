@@ -3,6 +3,13 @@
 set -eo pipefail
 cd "${1:-sources}/port"
 ack=src/common
+# The Xiaomi amplifier loads its calibration separately from the DSP firmware.
+dsp=$ack/drivers/firmware/cirrus/cs_dsp.c
+if grep -q '^static int cs_dsp_load_coeff(' "$dsp"; then
+    sed -i '/^static int cs_dsp_load_coeff(/,/^}/ {s/^static int /int /; /^}/a EXPORT_SYMBOL_NS_GPL(cs_dsp_load_coeff, "FW_CS_DSP");
+    }' "$dsp"
+    sed -i '/^int cs_dsp_power_up(/i int cs_dsp_load_coeff(struct cs_dsp *dsp, const struct firmware *firmware, const char *file);' "$ack/include/linux/firmware/cirrus/cs_dsp.h"
+fi
 panel=src/soc/include/linux/soc/qcom/panel_event_notifier.h
 power=../power/drivers
 mca=$power/power/supply/mca
