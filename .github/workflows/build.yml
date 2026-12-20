@@ -84,8 +84,8 @@ jobs:
         run: bash scripts/build_soc.sh
       - name: Xiaomi HWID, fingerprint, WLAN GPIO and touch
         id: touch
-        continue-on-error: true
-        run: bash dada.sh
+        shell: bash
+        run: bash dada.sh 2>&1 | tee sources/port/out/xiaomi.log
       - name: Qualcomm techpacks and ColorOS WALT dependencies
         working-directory: sources/port
         run: |

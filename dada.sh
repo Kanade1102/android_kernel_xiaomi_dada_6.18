@@ -5,6 +5,8 @@ cd sources/port
 source scripts/env.sh
 mkdir -p out/dada
 soc_autoconf "$ROOT/out/dada/sun.h"
+# External Kbuild selects hwid.o with =m but does not regenerate ACK autoconf.h.
+echo '#define CONFIG_MI_HARDWARE_ID_MODULE 1' >> "$ROOT/out/dada/sun.h"
 syms="$S/Module.symvers"
 mi=$ROOT/../mi
 touch=$ROOT/../xiaomi/xiaomi/touch-driver
