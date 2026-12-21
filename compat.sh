@@ -8,6 +8,11 @@ codecs=$PWD/../codecs/asoc/codecs
 lz=$mi/xiaomi/lz4asm
 find "$mi/rsmc" "$mi/staging/miev" "$lz" "$codecs/fs19xx" "$codecs/sia91xx" -name '*.c' -exec sed -i 's/\r$//' {} +
 if [[ $2 == prepare ]]; then
+    freezer=src/common/kernel/cgroup/legacy_freezer.c
+    if ! grep -Fq 'EXPORT_SYMBOL_GPL(freezer_cgrp_subsys);' "$freezer"; then
+        grep -q '^struct cgroup_subsys freezer_cgrp_subsys = {' "$freezer"
+        printf '\nEXPORT_SYMBOL_GPL(freezer_cgrp_subsys);\n' >> "$freezer"
+    fi
     # Xiaomi registers the accelerator only on EROFS, not generic LZ4 callers.
     hooks=src/common/drivers/android/vendor_hooks.c
     erofs=src/common/fs/erofs/decompressor.c

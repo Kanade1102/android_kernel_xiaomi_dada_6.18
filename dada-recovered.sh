@@ -16,9 +16,17 @@ sed -i '/^\/\* ThinLTO promoted/d; s/^struct miscdevice xr_fbt_device __asm__.* 
 if grep -Eq 'fcrc|__GENKSYMS__|\.llvm\.' "$p"/perf_actuator/*.[ch]; then exit 1; fi
 grep -Fq 'int pfx##_hash_add(uid_t uid);' "$p/millet_core/millet_core.c" || sed -i '/^#define MILLET_UID_HASH(pfx)/a\
 int pfx##_hash_add(uid_t uid); \\\nint pfx##_hash_del(uid_t uid); \\\nint pfx##_hash_find(uid_t uid); \\\nint pfx##_hash_find_and_clear(uid_t uid); \\\nvoid pfx##_hash_clear(void); \\\nvoid pfx##_hash_show(struct seq_file *m, char *sep); \\' "$p/millet_core/millet_core.c"
+# Derive symbol versions from the actual dada signatures, not stock 6.6 CRC pads.
+plat=$p/plat_common
+sed -i '/^\/\* GENKSYMS-ONLY pad/,/^#endif/d' "$plat/plat_common.h"
+sed -Ei 's/[[:space:]]*GKPAD\(fcrc[[:alnum:]_]+\)//g' "$plat"/{plat_common.c,plat_wrappers.h}
+if grep -Eq 'GKPAD|__GENKSYMS__|fcrc' "$plat"/*.[ch]; then exit 1; fi
+sed -Ei '/^[a-z].* (plat_[a-zA-Z0-9_]+|register_plat_func|unregister_plat_func)\(.*\)$/ {h;s/$/;/p;x;}' "$plat"/{plat_common.c,plat_wrappers.h}
+sed -i 's/^int millet_can_attach(/static int millet_can_attach(/' "$root/reconstructed/millet_oem_cgroup/millet_oem_cgroup.c"
 # Keep the Millet providers and consumers in one modpost pass.
 cat > "$root/Kbuild" <<'EOF'
 obj-m += ported/bootinfo/bootinfo.o ported/dynamic_readahead/dynamic_readahead.o
+obj-m += ported/plat_common/plat_common.o reconstructed/millet_oem_cgroup/millet_oem_cgroup.o
 obj-m += ported/mi_wmark/mi_wmark.o perf_actuator.o
 perf_actuator-y := ported/perf_actuator/pa_main.o ported/perf_actuator/xr_fbt.o
 obj-m += ported/millet_core/millet_core.o ported/millet_pkg/millet_pkg.o
@@ -37,7 +45,7 @@ bash "$project/prototypes.sh" "$p"/{millet_*,bootinfo,mi_wmark,rss_monitor,perf_
 if [[ $2 == prepare ]]; then exit 0; fi
 source scripts/env.sh
 "${KMAKE[@]}" -k -j"$J" M="$root" modules
-for name in bootinfo dynamic_readahead millet_core millet_pkg millet_hs millet_sig rss_monitor scene_swappiness cameralog miicmpfilter mi_wmark perf_actuator; do
+for name in plat_common millet_oem_cgroup bootinfo dynamic_readahead millet_core millet_pkg millet_hs millet_sig rss_monitor scene_swappiness cameralog miicmpfilter mi_wmark perf_actuator; do
     ko=$(find "$root" -type f -name "$name.ko")
     modinfo -F vermagic "$ko" | grep '^6\.18\.'
     cp "$ko" out/dada/

@@ -100,6 +100,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             ported/bootinfo
+            ported/plat_common
+            reconstructed/millet_oem_cgroup
             ported/xm_power
             ported/dynamic_readahead
             ported/millet_core
