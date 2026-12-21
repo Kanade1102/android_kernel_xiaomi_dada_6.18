@@ -1,5 +1,11 @@
 name: Dada ColorOS 6.18 bring-up
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      early_debug:
+        description: Trace early init and retain a larger panic log in ramoops
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -160,6 +166,10 @@ jobs:
         working-directory: sources/port
         run: |
           sed -i 's/-e KSU -e NOMOUNT -e FGETPRIORITY/-d KSU -d NOMOUNT -d FGETPRIORITY/;s/CMDLINE_EXTEND KSU NOMOUNT FGETPRIORITY /CMDLINE_EXTEND /' tools/config_gki.sh
+          if [[ '${{ inputs.early_debug }}' == true ]]; then
+            sed -i '/^\$M olddefconfig/i bash "$ROOT/tools/early-debug.sh" "$C" "$O"' tools/config_gki.sh
+            cp ../../early-debug.sh tools/
+          fi
       - uses: actions/cache/restore@v4
         id: clang
         with:
@@ -175,6 +185,14 @@ jobs:
           cd /k/port
           bash scripts/build_gki.sh
           grep -x CONFIG_ARM64_4K_PAGES=y out/gki/.config
+          if [[ '${{ inputs.early_debug }}' == true ]]; then
+            for opt in PSTORE PSTORE_RAM PSTORE_CONSOLE SERIAL_EARLYCON SERIAL_QCOM_GENI_CONSOLE PRINTK_TIME KALLSYMS CMDLINE_EXTEND; do
+              grep -Fx "CONFIG_$opt=y" out/gki/.config
+            done
+            grep -Fx CONFIG_PSTORE_DEFAULT_KMSG_BYTES=131072 out/gki/.config
+            grep '^CONFIG_CMDLINE=' out/gki/.config | grep -F 'earlycon ignore_loglevel initcall_debug panic=15'
+            cp out/gki/{.config,System.map} "$GITHUB_WORKSPACE/"
+          fi
           if grep -E '^CONFIG_(KSU|NOMOUNT|FGETPRIORITY)=y' out/gki/.config; then exit 1; fi
           ccache -s >> "$GITHUB_STEP_SUMMARY"
       - name: Pack unsigned dada boot v4 (experimental)
@@ -184,11 +202,20 @@ jobs:
           echo 'Unsigned experimental boot.img only. No vendor modules or boot validation.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: dada-boot-unsigned-experimental
+          name: dada-boot-unsigned-experimental${{ inputs.early_debug && '-debug' || '' }}
           retention-days: 5
           path: |
             boot.img
             boot.img.sha256
+      - uses: actions/upload-artifact@v4
+        if: inputs.early_debug
+        with:
+          name: dada-early-debug-symbols
+          include-hidden-files: true
+          path: |
+            .config
+            System.map
+          retention-days: 5
       - name: Qualcomm sun
         working-directory: sources/port
         run: cd /k/port && bash scripts/build_soc.sh
