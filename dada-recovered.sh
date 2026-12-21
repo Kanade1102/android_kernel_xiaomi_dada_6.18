@@ -18,6 +18,7 @@ grep -Fq 'int pfx##_hash_add(uid_t uid);' "$p/millet_core/millet_core.c" || sed 
 int pfx##_hash_add(uid_t uid); \\\nint pfx##_hash_del(uid_t uid); \\\nint pfx##_hash_find(uid_t uid); \\\nint pfx##_hash_find_and_clear(uid_t uid); \\\nvoid pfx##_hash_clear(void); \\\nvoid pfx##_hash_show(struct seq_file *m, char *sep); \\' "$p/millet_core/millet_core.c"
 # Derive symbol versions from the actual dada signatures, not stock 6.6 CRC pads.
 plat=$p/plat_common
+sed -i '/^#include <linux\/sched.h>/a #include <linux/plist.h>' "$plat/plat_common.h"
 sed -i '/^\/\* GENKSYMS-ONLY pad/,/^#endif/d' "$plat/plat_common.h"
 sed -Ei 's/[[:space:]]*GKPAD\(fcrc[[:alnum:]_]+\)//g' "$plat"/{plat_common.c,plat_wrappers.h}
 if grep -Eq 'GKPAD|__GENKSYMS__|fcrc' "$plat"/*.[ch]; then exit 1; fi
