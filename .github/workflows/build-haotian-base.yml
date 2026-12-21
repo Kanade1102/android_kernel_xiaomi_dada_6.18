@@ -1,0 +1,253 @@
+name: Dada ACK 6.18 (haotian base)
+on:
+  workflow_dispatch:
+    inputs:
+      early_debug:
+        description: Trace early init and retain a larger panic log in ramoops
+        type: boolean
+        default: false
+      extra_keys:
+        description: Optional subset of OOT keys for build-oot-dada.sh (empty = all)
+        type: string
+        default: ''
+      stock_url:
+        description: Optional direct URL to .tar.gz/.zip with stock dada vendor_boot_a.img, vendor_dlkm_a.img, system_dlkm_a.img (fallback: release tag stock-dada/stock-dada.tar.gz)
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 5G
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: aricluto/haotian-ack-6.18
+          ref: 97b82b303b23c3ada86a8aa9a45e3dbd34563f8b
+          path: kernel-6.18
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: aricluto/haotian-ack-6.18
+          ref: b7d53d22c999e856f53eb114a97dab1a70f96554
+          path: sm8750-modules
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: aricluto/haotian-ack-6.18
+          ref: 8d9c5bb73ea7d4db65f9d5e09c6bfe6d9d6d63a9
+          path: meta
+          persist-credentials: false
+      - name: Prepare hosted runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
+          df -h / /mnt
+          # Keep include paths short so WLAN build does not hit MAX_ARG_STRLEN.
+          sudo mkdir -p /k
+          sudo mount --bind "$GITHUB_WORKSPACE" /k
+          sudo fallocate -l 12G /mnt/dada.swap
+          sudo chmod 600 /mnt/dada.swap
+          sudo mkswap /mnt/dada.swap
+          sudo swapon /mnt/dada.swap
+      - uses: actions/cache/restore@v4
+        id: tools
+        with:
+          path: ~/host-tools
+          key: host-noble-${{ runner.arch }}-${{ hashFiles('host.sh') }}
+      - name: Install toolchain
+        run: bash -e host.sh
+      - uses: actions/cache/save@v4
+        if: steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: ~/host-tools
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+      - uses: actions/cache/restore@v4
+        id: pack_tools
+        with:
+          path: ~/host-tools
+          key: pack-tools-noble-${{ runner.arch }}-${{ hashFiles('haotian/install-pack-tools.sh') }}
+      - name: Install repack tools
+        run: bash -e haotian/install-pack-tools.sh
+      - uses: actions/cache/save@v4
+        if: steps.pack_tools.outputs.cache-hit != 'true'
+        with:
+          path: ~/host-tools
+          key: ${{ steps.pack_tools.outputs.cache-primary-key }}
+      - uses: actions/cache/restore@v4
+        id: ccache
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: dada-haotian-${{ runner.arch }}-${{ hashFiles('meta/configs/haotian-6.18.config', 'haotian/dada-6.18.config', 'host.sh') }}
+          restore-keys: |
+            dada-haotian-${{ runner.arch }}-
+      - name: Configure ACK 6.18 with haotian + dada fragments
+        run: |
+          export PATH="/usr/lib/llvm-22/bin:$PATH"
+          KOUT=/k/out-gki-618
+          mkdir -p "$KOUT"
+          make -C /k/kernel-6.18 O="$KOUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+          cp "$KOUT/.config" "$KOUT/.config.gki-defconfig-base"
+          KCONFIG_CONFIG="$KOUT/.config" /k/kernel-6.18/scripts/kconfig/merge_config.sh -m -O "$KOUT" \
+            "$KOUT/.config.gki-defconfig-base" \
+            /k/meta/configs/haotian-6.18.config \
+            /k/haotian/dada-6.18.config
+          if [[ '${{ inputs.early_debug }}' == true ]]; then
+            bash /k/early-debug.sh /k/kernel-6.18 "$KOUT"
+          fi
+          make -C /k/kernel-6.18 O="$KOUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+      - name: Build core kernel and in-tree modules
+        run: |
+          export PATH="/usr/lib/llvm-22/bin:$PATH"
+          make -C /k/kernel-6.18 O=/k/out-gki-618 ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" -j"$(nproc)" Image modules
+          ccache -s >> "$GITHUB_STEP_SUMMARY"
+      - name: Build out-of-tree modules
+        run: |
+          export PATH="/usr/lib/llvm-22/bin:$PATH"
+          export ROOT=/k
+          export KSRC=/k/kernel-6.18
+          export KOUT=/k/out-gki-618
+          export META=/k/meta
+          export MODULES_ROOT=/k/sm8750-modules
+          export OOT=/k/sm8750-modules/qcom/opensource
+          export STAGE=/k/out-oot-618
+          # shellcheck disable=SC2086
+          bash /k/haotian/build-oot-dada.sh ${{ inputs.extra_keys }}
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.ccache.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - name: Fetch stock dada inputs and repack 4 images
+        id: repack
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL='${{ inputs.stock_url }}'
+          if [ -z "$URL" ]; then
+            URL="https://github.com/${{ github.repository }}/releases/download/stock-dada/stock-dada.tar.gz"
+          fi
+          rm -rf stock-dada out-images
+          mkdir -p stock-dada out-images/packed
+          echo "Trying stock archive: $URL"
+          HTTP_CODE=$(curl -sSL -w '%{http_code}' -o stock-archive "$URL" || true)
+          if [ "$HTTP_CODE" != "200" ]; then
+            rm -f stock-archive
+            echo "::warning::No stock dada archive found (HTTP $HTTP_CODE at $URL). Packing boot.img only."
+            python3 pack_boot.py out-gki-618/arch/arm64/boot/Image out-images/packed/boot.img
+            sha256sum out-images/packed/boot.img > out-images/packed/SHA256SUMS
+            echo "repacked_full=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$(file -b stock-archive)" in
+            *Zip*|*ZIP*) unzip -q -j stock-archive -d stock-dada ;;
+            *) tar -xf stock-archive -C stock-dada ;;
+          esac
+          rm -f stock-archive
+          # Flatten if archive extracted into a subdirectory
+          find stock-dada -mindepth 2 -type f \( -name '*.img' -o -name '*.load' -o -name 'modules.blocklist' \) -exec mv -n -t stock-dada/ {} +
+          STOCK_VB=$(ls stock-dada/vendor_boot_a.img stock-dada/vendor_boot.img 2>/dev/null | head -n1 || true)
+          STOCK_VD=$(ls stock-dada/vendor_dlkm_a.img stock-dada/vendor_dlkm.img 2>/dev/null | head -n1 || true)
+          STOCK_SD=$(ls stock-dada/system_dlkm_a.img stock-dada/system_dlkm.img 2>/dev/null | head -n1 || true)
+          STOCK_BOOT=$(ls stock-dada/boot_a.img stock-dada/boot.img 2>/dev/null | head -n1 || true)
+          test -n "$STOCK_VB" && test -n "$STOCK_VD" && test -n "$STOCK_SD"
+          # Extract golden modules.load if missing from the archive
+          if [ ! -f stock-dada/vendor_boot.modules.load ]; then
+            mkdir -p /tmp/vb_ext
+            unpack_bootimg --boot_img "$STOCK_VB" --out /tmp/vb_ext > /dev/null
+            lz4 -dc /tmp/vb_ext/vendor_ramdisk00 2>/dev/null | cpio -i --to-stdout lib/modules/modules.load > stock-dada/vendor_boot.modules.load || true
+            rm -rf /tmp/vb_ext
+          fi
+          if [ ! -f stock-dada/system_dlkm.modules.load ]; then
+            rm -rf /tmp/sd_ext && mkdir -p /tmp/sd_ext
+            fsck.erofs --extract=/tmp/sd_ext "$STOCK_SD"
+            find /tmp/sd_ext -name modules.load | head -n1 | xargs -r cp -t stock-dada/
+            [ -f stock-dada/modules.load ] && mv stock-dada/modules.load stock-dada/system_dlkm.modules.load
+            rm -rf /tmp/sd_ext
+          fi
+          if [ ! -f stock-dada/vendor_dlkm.modules.load ]; then
+            rm -rf /tmp/vd_ext && mkdir -p /tmp/vd_ext
+            fsck.erofs --extract=/tmp/vd_ext "$STOCK_VD"
+            cp /tmp/vd_ext/lib/modules/modules.load stock-dada/vendor_dlkm.modules.load
+            [ -f /tmp/vd_ext/lib/modules/modules.blocklist ] && cp /tmp/vd_ext/lib/modules/modules.blocklist stock-dada/
+            rm -rf /tmp/vd_ext
+          fi
+          python3 haotian/gen-modules-load-dada.py \
+            --out out-gki-618 --oot-dir out-oot-618 --src kernel-6.18 \
+            --golden stock-dada --stock-dir stock-dada --staging out-images/staging
+          PACK_ARGS=(
+            --kernel out-gki-618/arch/arm64/boot/Image
+            --out-gki out-gki-618 --oot-dir out-oot-618
+            --staging out-images/staging
+            --stock-vendor-boot "$STOCK_VB"
+            --out-dir out-images/packed --verify
+          )
+          if [ -n "$STOCK_BOOT" ]; then
+            PACK_ARGS+=(--stock-boot "$STOCK_BOOT")
+          fi
+          python3 haotian/pack-images-dada.py "${PACK_ARGS[@]}"
+          echo "repacked_full=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: success() && hashFiles('out-images/packed/boot.img') != ''
+        with:
+          name: dada-haotian-618-images
+          path: |
+            out-images/packed/*.img
+            out-images/packed/SHA256SUMS
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 5
+      - name: Compare built modules against dada.modules (informational)
+        if: always()
+        run: |
+          mkdir -p results
+          export LC_ALL=C
+          find out-gki-618 out-oot-618 -type f -name '*.ko' -printf '%f\n' 2>/dev/null \
+            | sed 's/\.ko$//;s/-/_/g' | sort -u > results/built || true
+          if test -f out-gki-618/modules.builtin; then
+            sed -E 's|.*/||;s/\.ko$//;s/-/_/g' out-gki-618/modules.builtin >> results/built
+            sort -u -o results/built results/built
+          fi
+          sed 's/-/_/g;s/\r$//' dada.modules | sort -u > results/expected
+          comm -12 results/expected results/built > results/matched
+          comm -23 results/expected results/built > results/missing
+          {
+            echo '### Dada module coverage vs haotian-ack-6.18 base (informational)'
+            wc -l results/{built,expected,matched,missing}
+            echo '```'
+            cat results/missing
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Stage dada-haotian-618-kit
+        if: success()
+        run: |
+          mkdir -p kit/out-gki-618 kit/out-oot-618
+          cp out-gki-618/arch/arm64/boot/Image kit/out-gki-618/
+          cp out-gki-618/{Module.symvers,modules.builtin,.config,.config.gki-defconfig-base} kit/out-gki-618/
+          cp out-gki-618/include/config/kernel.release kit/
+          find out-gki-618 -type f -name '*.ko' -exec cp --parents -t kit/ {} +
+          find out-oot-618 -type f \( -name '*.ko' -o -name 'Module.symvers' \) -exec cp --parents -t kit/ {} +
+          cd kit
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          tar -czf ../dada-haotian-618-kit.tar.gz .
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: dada-haotian-618-kit
+          path: dada-haotian-618-kit.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dada-haotian-618-results
+          path: results/
+          retention-days: 5
