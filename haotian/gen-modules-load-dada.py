@@ -423,6 +423,9 @@ def main():
         vr_set |= {f for f in built_set if f in set(golden_rec)}
     for f in sorted(force_vr):
         if f not in built_set:
+            if f == "ashmem.ko":
+                print("INFO: ashmem.ko not built (built into vmlinux); skipping force_vr")
+                continue
             die("required vendor_ramdisk module not built: " + f)
         vr_set.add(f)
 

@@ -173,6 +173,10 @@ EXTRA_VARS_FOR() {
 }
 
 for key in "${keys[@]}"; do
+  if [ "$key" = "ashmem" ] && [ -f "$KOUT/Module.symvers" ] && grep -Eq '[[:space:]]is_ashmem_file[[:space:]]+vmlinux' "$KOUT/Module.symvers"; then
+    echo "=== skipping OOT ashmem (already built into vmlinux) ==="
+    continue
+  fi
   moddir=${MODDIR[$key]:-}
   if [ -z "$moddir" ] || [ ! -d "$moddir" ]; then
     echo "ERROR: module dir for '$key' not found: $moddir" >&2
