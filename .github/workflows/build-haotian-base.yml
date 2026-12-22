@@ -84,8 +84,9 @@ jobs:
         id: ccache
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: dada-haotian-${{ runner.arch }}-${{ hashFiles('meta/configs/haotian-6.18.config', 'haotian/dada-6.18.config', 'host.sh') }}
+          key: dada-haotian-v2-${{ runner.arch }}-${{ hashFiles('meta/configs/haotian-6.18.config', 'haotian/dada-6.18.config', 'host.sh') }}
           restore-keys: |
+            dada-haotian-v2-${{ runner.arch }}-
             dada-haotian-${{ runner.arch }}-
       - name: Configure ACK 6.18 with haotian + dada fragments
         run: |
@@ -106,6 +107,7 @@ jobs:
           fi
           make -C /k/kernel-6.18 O="$KOUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
       - name: Build core kernel and in-tree modules
+        id: gki
         run: |
           export PATH="/usr/lib/llvm-22/bin:$PATH"
           make -C /k/kernel-6.18 O=/k/out-gki-618 ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" -j"$(nproc)" Image modules
@@ -123,10 +125,10 @@ jobs:
           # shellcheck disable=SC2086
           bash /k/haotian/build-oot-dada.sh ${{ inputs.extra_keys }}
       - uses: actions/cache/save@v4
-        if: ${{ always() && !cancelled() && steps.ccache.outputs.cache-hit != 'true' }}
+        if: ${{ always() && !cancelled() && steps.gki.outcome == 'success' && steps.ccache.outputs.cache-hit != 'true' }}
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ${{ job.status == 'success' && steps.ccache.outputs.cache-primary-key || format('dada-haotian-{0}-{1}', runner.arch, github.run_id) }}
+          key: ${{ job.status == 'success' && steps.ccache.outputs.cache-primary-key || format('dada-haotian-v2-{0}-{1}', runner.arch, github.run_id) }}
       - name: Fetch stock dada inputs and repack 4 images
         id: repack
         if: success()

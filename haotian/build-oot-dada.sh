@@ -34,9 +34,9 @@ COMMON_ARGS=(
 
 all_keys=(
   ashmem sync_fence hw_fence msm_ext_display mmrm synx securemsm spu mitee_recon
-  stm_nfc stm_st54se touch display graphics dsp camera eva video audio_core bt
+  stm_nfc stm_st54se touch display graphics dsp camera eva video audio_core wlan_platform bt
   rmnet_mem dataipa rmnet_core rmnet_aps rmnet_offload rmnet_perf rmnet_perf_tether
-  rmnet_sch rmnet_shs rmnet_wlan smem_mailbox wlan_platform wlan
+  rmnet_sch rmnet_shs rmnet_wlan smem_mailbox wlan
   plat_common perf_actuator vip_sched mist rtg xr_qi walt perfmgr msm_performance
   dcvs_scmi dcvs_arbi sched_penalty mi_game xr_qs mi_wq_dynamic_priority
   mi_wmark mi_mempool dynamic_readahead scene_swappiness
