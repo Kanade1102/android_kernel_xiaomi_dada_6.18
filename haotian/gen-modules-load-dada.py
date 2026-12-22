@@ -309,23 +309,6 @@ def main():
     if not vr_load_path or not sd_load_path or not vd_load_path:
         die(f"missing golden modules.load under {golden}")
 
-    golden_vr = load_module_list(vr_load_path)
-    golden_sd = load_module_list(sd_load_path)
-    golden_vd = load_module_list(vd_load_path)
-    golden_orders = {
-        "vendor_ramdisk": {m: i for i, m in enumerate(golden_vr)},
-        "system_dlkm": {m: i for i, m in enumerate(golden_sd)},
-        "vendor_dlkm": {m: i for i, m in enumerate(golden_vd)},
-    }
-    golden_sets = {
-        "vendor_ramdisk": set(golden_vr),
-        "system_dlkm": set(golden_sd),
-        "vendor_dlkm": set(golden_vd),
-    }
-
-    recovery_load_path = ags.recovery_load or find_golden_file(
-        golden, ("vendor_ramdisk/modules.load.recovery", "recovery.modules.load"))
-    golden_rec = load_module_list(recovery_load_path) if recovery_load_path else []
 
     # ---- discover all built modules ----
     ko_paths = sorted(glob.glob(os.path.join(out, "**", "*.ko"), recursive=True))
@@ -357,6 +340,30 @@ def main():
             oot_set.add(f)
 
     built_set = set(built)
+    # Android stock lists and Kbuild may spell the same module with '-' or '_'.
+    filenames = {norm(f): f for f in built}
+    if len(filenames) != len(built):
+        die('ambiguous module names after dash/underscore normalization')
+
+    def resolve(path):
+        return [filenames.get(norm(f), f) for f in load_module_list(path)]
+
+    golden_vr = resolve(vr_load_path)
+    golden_sd = resolve(sd_load_path)
+    golden_vd = resolve(vd_load_path)
+    golden_orders = {p: {m: i for i, m in enumerate(names)}
+                     for p, names in zip(PARTITIONS, (golden_vr, golden_sd, golden_vd))}
+    golden_sets = {p: set(order) for p, order in golden_orders.items()}
+    recovery_load_path = ags.recovery_load or find_golden_file(
+        golden, ('vendor_ramdisk/modules.load.recovery', 'recovery.modules.load'))
+    golden_rec = resolve(recovery_load_path) if recovery_load_path else []
+    # DLKM partitions are inaccessible until the UFS host has probed.
+    if 'CONFIG_SCSI_UFS_QCOM=y' not in read_lines(os.path.join(out, '.config')):
+        host = filenames.get('ufs_qcom.ko')
+        if not host or host not in golden_sets['vendor_ramdisk']:
+            die('dada UFS host missing from first-stage modules.load')
+        if golden_rec and host not in golden_rec:
+            die('dada UFS host missing from recovery modules.load')
 
     symvers_count, symvers_providers = parse_symvers(os.path.join(out, "Module.symvers"))
     if oot_dir and os.path.isdir(oot_dir):
