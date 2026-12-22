@@ -25,16 +25,14 @@ if [ ! -x "$T/bin/mkfs.erofs" ] || ! "$T/bin/mkfs.erofs" --help 2>&1 | grep -q -
 fi
 
 # mkbootimg / unpack_bootimg / avbtool from LineageOS mirrors (fast on GitHub Actions)
-if [ ! -x "$T/bin/mkbootimg" ]; then
-  curl -fsSL https://raw.githubusercontent.com/LineageOS/android_system_tools_mkbootimg/lineage-22.2/mkbootimg.py \
-    -o "$T/bin/mkbootimg"
-  chmod +x "$T/bin/mkbootimg"
+if [ ! -f "$T/mkbootimg-src/mkbootimg.py" ]; then
+  rm -rf "$T/mkbootimg-src"
+  git clone -q --depth 1 --branch lineage-22.2 \
+    https://github.com/LineageOS/android_system_tools_mkbootimg "$T/mkbootimg-src"
 fi
-if [ ! -x "$T/bin/unpack_bootimg" ]; then
-  curl -fsSL https://raw.githubusercontent.com/LineageOS/android_system_tools_mkbootimg/lineage-22.2/unpack_bootimg.py \
-    -o "$T/bin/unpack_bootimg"
-  chmod +x "$T/bin/unpack_bootimg"
-fi
+chmod +x "$T/mkbootimg-src/mkbootimg.py" "$T/mkbootimg-src/unpack_bootimg.py"
+ln -sf "$T/mkbootimg-src/mkbootimg.py" "$T/bin/mkbootimg"
+ln -sf "$T/mkbootimg-src/unpack_bootimg.py" "$T/bin/unpack_bootimg"
 if [ ! -x "$T/bin/avbtool" ]; then
   curl -fsSL https://raw.githubusercontent.com/LineageOS/android_external_avb/lineage-22.2/avbtool.py \
     -o "$T/bin/avbtool"
