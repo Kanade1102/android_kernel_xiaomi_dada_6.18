@@ -172,6 +172,18 @@ EXTRA_VARS_FOR() {
   esac
 }
 
+# Rewrite any hardcoded /home/aric/h17/gki-7.3 paths inside meta/ (e.g., TRACE_INCLUDE_PATH)
+if [ -d "$META" ]; then
+  grep -rl '/home/aric/h17/gki-7.3' "$META" --include='*.c' --include='*.h' --include='Makefile' --include='Kbuild' 2>/dev/null \
+    | xargs -r sed -i \
+      -e "s|/home/aric/h17/gki-7.3/walt-618|$META/walt-618|g" \
+      -e "s|/home/aric/h17/gki-7.3/mihw-618|$META/mihw-618|g" \
+      -e "s|/home/aric/h17/gki-7.3/out-mitee-ida|$META/out-mitee-ida|g" \
+      -e "s|/home/aric/h17/gki-7.3/kernel-6.18|$KSRC|g" \
+      -e "s|/home/aric/h17/gki-7.3/sm8750-modules|$MODULES_ROOT|g" \
+      -e "s|/home/aric/h17/gki-7.3|$ROOT|g"
+fi
+
 for key in "${keys[@]}"; do
   if [ "$key" = "ashmem" ] && [ -f "$KOUT/Module.symvers" ] && grep -Eq '[[:space:]]is_ashmem_file[[:space:]]+vmlinux' "$KOUT/Module.symvers"; then
     echo "=== skipping OOT ashmem (already built into vmlinux) ==="
