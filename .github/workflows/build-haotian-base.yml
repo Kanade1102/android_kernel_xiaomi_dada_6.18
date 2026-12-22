@@ -11,7 +11,7 @@ on:
         type: string
         default: ''
       stock_url:
-        description: Optional direct URL to .tar.gz/.zip with stock dada vendor_boot_a.img, vendor_dlkm_a.img, system_dlkm_a.img (fallback: release tag stock-dada/stock-dada.tar.gz)
+        description: 'Optional direct URL to .tar.gz/.zip with stock dada vendor_boot_a.img, vendor_dlkm_a.img, system_dlkm_a.img (fallback: release tag stock-dada/stock-dada.tar.gz)'
         type: string
         default: ''
 permissions:
