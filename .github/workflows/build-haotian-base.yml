@@ -103,6 +103,8 @@ jobs:
             /k/meta/configs/haotian-6.18.config \
             /k/haotian/dada-6.18.config
           if [[ '${{ inputs.early_debug }}' == true ]]; then
+            KCONFIG_CONFIG="$KOUT/.config" /k/kernel-6.18/scripts/kconfig/merge_config.sh -m -O "$KOUT" \
+              "$KOUT/.config" /k/meta/configs/haotian-bringup.config
             bash /k/early-debug.sh /k/kernel-6.18 "$KOUT"
           fi
           make -C /k/kernel-6.18 O="$KOUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
