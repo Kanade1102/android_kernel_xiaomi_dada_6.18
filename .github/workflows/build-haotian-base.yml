@@ -45,6 +45,19 @@ jobs:
           ref: 8d9c5bb73ea7d4db65f9d5e09c6bfe6d9d6d63a9
           path: meta
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: SukiSU-Nova/SukiSU-Nova
+          ref: c60f21b9e00e35e898f8d21e0612465b76b9beec
+          path: KernelSU
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Integrate SukiSU Nova v3.0.0
+        working-directory: kernel-6.18/drivers
+        run: |
+          ln -s ../../KernelSU/kernel kernelsu
+          printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> Makefile
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' Kconfig
       - name: Prepare hosted runner
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
@@ -108,11 +121,14 @@ jobs:
             bash /k/early-debug.sh /k/kernel-6.18 "$KOUT"
           fi
           make -C /k/kernel-6.18 O="$KOUT" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          grep -Fx 'CONFIG_KSU=y' "$KOUT/.config"
+          grep -Fx '# CONFIG_KPM is not set' "$KOUT/.config"
       - name: Build core kernel and in-tree modules
         id: gki
         run: |
           export PATH="/usr/lib/llvm-22/bin:$PATH"
           make -C /k/kernel-6.18 O=/k/out-gki-618 ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" -j"$(nproc)" Image modules
+          grep -w kernelsu_init /k/out-gki-618/System.map
           ccache -s >> "$GITHUB_STEP_SUMMARY"
       - name: Build out-of-tree modules
         run: |
@@ -132,12 +148,14 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ job.status == 'success' && steps.ccache.outputs.cache-primary-key || format('dada-haotian-v2-{0}-{1}', runner.arch, github.run_id) }}
       - name: Fetch stock dada inputs and repack 4 images
+        env:
+          CUSTOM_STOCK: ${{ inputs.stock_url }}
         id: repack
         if: success()
         shell: bash
         run: |
           set -euo pipefail
-          URL='${{ inputs.stock_url }}'
+          URL="$CUSTOM_STOCK"
           if [ -z "$URL" ]; then
             URL="https://github.com/${{ github.repository }}/releases/download/stock-dada/stock-dada.tar.gz"
           fi
@@ -161,6 +179,16 @@ jobs:
           STOCK_VD=$(ls stock-dada/vendor_dlkm_a.img stock-dada/vendor_dlkm.img 2>/dev/null | head -n1 || true)
           STOCK_SD=$(ls stock-dada/system_dlkm_a.img stock-dada/system_dlkm.img 2>/dev/null | head -n1 || true)
           STOCK_BOOT=$(ls stock-dada/boot_a.img stock-dada/boot.img 2>/dev/null | head -n1 || true)
+          if [[ -z "$STOCK_BOOT" && -z "$CUSTOM_STOCK" ]]; then
+            # The stock-dada release omits boot. Recreate the verified empty v4 header
+            # and metadata from dada OS4.0.4.1.XOCEU, without distributing stock kernel code.
+            STOCK_BOOT=stock-dada/boot_a.img
+            mkbootimg --header_version 4 --kernel out-gki-618/arch/arm64/boot/Image -o "$STOCK_BOOT"
+            avbtool add_hash_footer --image "$STOCK_BOOT" --partition_name boot --partition_size 100663296 \
+              --prop com.android.build.boot.os_version:15 \
+              --prop com.android.build.boot.fingerprint:Xiaomi/dada_eea/dada:15/AQ3A.250226.002/OS4.0.4.1.XOCEU:user/release-keys \
+              --prop com.android.build.boot.security_patch:2026-10-01
+          fi
           if [[ -z "$STOCK_BOOT" || -z "$STOCK_VB" || -z "$STOCK_VD" || -z "$STOCK_SD" ]]; then
             echo '::error::Stock archive must include boot, vendor_boot and both DLKM images'
             exit 1
