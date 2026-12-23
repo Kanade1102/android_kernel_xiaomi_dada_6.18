@@ -188,6 +188,10 @@ for key in "${keys[@]}"; do
   if [[ $key == audio_core ]]; then
     # Dada uses PMIC haptics, not Haotian's third CS40L26 playback codec.
     links=$OOT/audio-kernel/asoc/msm_dailink.h
+    # Match dada's qcom,tdm-max-slots=2 for the CS35L43 playback clock.
+    amp=$OOT/audio-kernel/asoc/codecs/cs35l43/cs35l43.c
+    sed -i 's/^#define TDM_MAX_SLOTS 4$/#define TDM_MAX_SLOTS 2/' "$amp"
+    test "$(grep '^#define TDM_MAX_SLOTS ' "$amp" | sort -u)" = '#define TDM_MAX_SLOTS 2'
     sed -i '/COMP_CODEC("cs40l26-codec.1.auto", "cs40l26-pcm"),/d' "$links"
     grep -Fq 'COMP_CODEC("cs35l43.0-0042", "cs35l43-rx-0042")' "$links"
     grep -Fq 'COMP_CODEC("cs35l43.0-0040", "cs35l43-rx-0040")' "$links"
