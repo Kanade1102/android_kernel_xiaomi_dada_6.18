@@ -110,10 +110,8 @@ int hans_report(enum message_type type, int caller_pid, int caller_uid, int targ
         struct hans_message data = {};
         struct sk_buff *skb = NULL;
 
-        if (atomic_read(&hans_deamon_port) == -1) {
-                pr_err("%s: hans_deamon_port invalid!\n", __func__);
+        if (atomic_read(&hans_deamon_port) == -1)
                 return HANS_ERROR;
-        }
 
         if (type >= TYPE_MAX) {
                 pr_err("%s: type = %d invalid!\n", __func__, type);
@@ -175,8 +173,10 @@ static int hans_handler(struct sk_buff *skb, struct genl_info *info)
 
         /* safety check */
         uid = (*NETLINK_CREDS(skb)).uid.val;
-        if (uid != HANS_SYSTEM_UID && uid != 0)
+        if (uid != HANS_SYSTEM_UID && uid != 0) {
+                pr_warn_ratelimited("HANS: rejected uid=%d\n", uid);
                 return -EPERM;
+        }
         if (skb->len < nlmsg_total_size(GENL_HDRLEN))
                 return -EINVAL;
         nlh = nlmsg_hdr(skb);
@@ -188,8 +188,11 @@ static int hans_handler(struct sk_buff *skb, struct genl_info *info)
             nla_type(nla) != HANS_ATTR_MSG_GENL)
                 return -EINVAL;
         len = nla_len(nla);
-        if (len != offsetof(struct hans_message, persistent) && len != sizeof(*data))
+        /* Legacy messages omit persistent; newer daemons may append fields. */
+        if (len < offsetof(struct hans_message, persistent)) {
+                pr_warn_ratelimited("HANS: short message len=%u\n", len);
                 return -EINVAL;
+        }
         data = nla_data(nla);
         if (data->port < 0) {
                 pr_err("%s: portid = %d invalid!\n", __func__, data->port);

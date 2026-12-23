@@ -54,6 +54,61 @@ static const struct proc_ops scene_ops = {
 	.proc_lseek = default_llseek,
 };
 
+static DEFINE_MUTEX(impt_lock);
+static int save_top_app_tgid, save_audio_tgid;
+static unsigned int top_app_type;
+
+static ssize_t impt_write(struct file *file, const char __user *buf,
+			  size_t count, loff_t *pos)
+{
+	char input[32], *args, *tag;
+	int pid;
+
+	if (!count || count >= sizeof(input))
+		return -EINVAL;
+	if (copy_from_user(input, buf, count))
+		return -EFAULT;
+	if (memchr(input, 0, count))
+		return -EINVAL;
+	input[count] = 0;
+	args = strim(input);
+	tag = strsep(&args, " \t");
+	if (!args || kstrtoint(skip_spaces(args), 10, &pid) ||
+	    pid < 0 || pid > PID_MAX_DEFAULT)
+		return -EINVAL;
+	if (strcmp(tag, "fg") && strcmp(tag, "fgLauncher") && strcmp(tag, "au"))
+		return -EINVAL;
+
+	mutex_lock(&impt_lock);
+	if (!strcmp(tag, "au")) {
+		save_audio_tgid = pid;
+	} else {
+		save_top_app_tgid = pid;
+		top_app_type = !strcmp(tag, "fgLauncher");
+	}
+	mutex_unlock(&impt_lock);
+	return count;
+}
+
+static ssize_t impt_read(struct file *file, char __user *buf,
+			 size_t count, loff_t *pos)
+{
+	char output[48];
+	int len;
+
+	mutex_lock(&impt_lock);
+	len = scnprintf(output, sizeof(output), "top(%d %u) au(%d)\n",
+			save_top_app_tgid, top_app_type, save_audio_tgid);
+	mutex_unlock(&impt_lock);
+	return simple_read_from_buffer(buf, count, pos, output, len);
+}
+
+static const struct proc_ops impt_ops = {
+	.proc_read = impt_read,
+	.proc_write = impt_write,
+	.proc_lseek = default_llseek,
+};
+
 static int __init assist_init(void)
 {
 	struct proc_dir_entry *dir;
@@ -63,7 +118,8 @@ static int __init assist_init(void)
 		return -ENOMEM;
 	dir = proc_mkdir("sched_assist", scheduler_dir);
 	if (!dir || !system_node(dir, "sched_assist_scene", &scene_ops) ||
-	    !system_node(dir, "im_flag", &flag_ops) ||
+	    !system_node(dir, "sched_impt_task", &impt_ops) ||
+	    !proc_create("im_flag", 0666, dir, &flag_ops) ||
 	    !proc_create_data("im_flag_app", 0666, dir, &flag_ops, &own_group)) {
 		proc_remove(scheduler_dir);
 		return -ENOMEM;

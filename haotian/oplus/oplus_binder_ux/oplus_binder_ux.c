@@ -22,7 +22,7 @@ static int __init binder_ux_init(void)
 	binder_dir = proc_mkdir("oplus_binder", NULL);
 	if (!binder_dir)
 		return -ENOMEM;
-	if (!system_node(binder_dir, "ux_flag", &flag_ops)) {
+	if (!proc_create("ux_flag", 0666, binder_dir, &flag_ops)) {
 		proc_remove(binder_dir);
 		return -ENOMEM;
 	}

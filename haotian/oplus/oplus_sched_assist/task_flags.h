@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef DADA_TASK_FLAGS_H
 #define DADA_TASK_FLAGS_H
+#include <linux/cred.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pid.h>
@@ -44,6 +45,16 @@ static struct flag_entry *find_entry(struct task_struct *task)
 	return NULL;
 }
 
+static bool can_access_task(struct file *file, struct task_struct *task)
+{
+	if (task->tgid == current->tgid)
+		return true;
+	if (pde_data(file_inode(file)))
+		return false;
+	return uid_eq(current_euid(), GLOBAL_ROOT_UID) ||
+		uid_eq(current_euid(), KUIDT_INIT(1000));
+}
+
 static ssize_t flag_write(struct file *file, const char __user *buf,
 			  size_t count, loff_t *pos)
 {
@@ -76,7 +87,7 @@ static ssize_t flag_write(struct file *file, const char __user *buf,
 	if (!task)
 		return -ESRCH;
 	if ((task->flags & PF_KTHREAD) ||
-	    (pde_data(file_inode(file)) && task->tgid != current->tgid)) {
+	    !can_access_task(file, task)) {
 		put_task_struct(task);
 		return -EPERM;
 	}
@@ -107,7 +118,7 @@ static ssize_t flag_read(struct file *file, char __user *buf, size_t count, loff
 	mutex_lock(&flag_lock);
 	task = lookup_thread(selected);
 	if (!task || task->start_boottime != selected_start ||
-	    (pde_data(file_inode(file)) && task->tgid != current->tgid)) {
+	    !can_access_task(file, task)) {
 		len = scnprintf(output, sizeof(output), "%s", MISSING_TASK);
 	} else {
 		entry = find_entry(task);
@@ -127,7 +138,7 @@ static const struct proc_ops flag_ops = {
 	.proc_lseek = default_llseek,
 };
 
-static bool system_node(struct proc_dir_entry *dir, const char *name, const struct proc_ops *ops)
+static inline bool system_node(struct proc_dir_entry *dir, const char *name, const struct proc_ops *ops)
 {
 	struct proc_dir_entry *node = proc_create(name, 0664, dir, ops);
 
