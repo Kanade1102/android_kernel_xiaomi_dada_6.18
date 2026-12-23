@@ -164,7 +164,7 @@ jobs:
         id: compiled
         if: inputs.extra_keys == ''
         with:
-          key: dada-oot-v1-${{ steps.inputs.outputs.digest }}-${{ steps.inputs.outputs.oot }}-${{ hashFiles('haotian/build-oot-dada.sh') }}
+          key: dada-oot-v1-${{ steps.inputs.outputs.digest }}-${{ steps.inputs.outputs.oot }}-${{ hashFiles('haotian/build-oot-dada.sh', 'haotian/oplus/**') }}
           path: out-oot-618
       - uses: actions/cache/restore@v4
         id: core

@@ -42,6 +42,7 @@ all_keys=(
   mi_wmark mi_mempool dynamic_readahead scene_swappiness
   millet_core binder_gki millet_pkg millet_binder millet_hs millet_sig millet_oem_cgroup
   mpam cdsprm mem_ext unfairmem mi_reclaim perf_helper thermal_pause lz4asm mi_mtmr
+  oplus_shell_temp oplus_hans
 )
 
 if [ "$#" -gt 0 ]; then
@@ -51,6 +52,8 @@ else
 fi
 
 declare -A MODDIR=(
+  [oplus_shell_temp]="$ROOT/haotian/oplus/horae_shell_temp"
+  [oplus_hans]="$ROOT/haotian/oplus/oplus_hans"
   [ashmem]="$OOT/ashmem"
   [sync_fence]="$OOT/mm-drivers/sync_fence"
   [hw_fence]="$OOT/mm-drivers/hw_fence"
@@ -134,7 +137,7 @@ extra_symvers() {
 
 EXTRA_VARS_FOR() {
   case "$1" in
-    ashmem) echo "" ;;
+    ashmem|oplus_shell_temp|oplus_hans) echo "" ;;
     sync_fence) echo "SYNC_FENCE_ROOT=$OOT/mm-drivers/" ;;
     hw_fence) echo "MSM_HW_FENCE_ROOT=$OOT/mm-drivers/" ;;
     msm_ext_display) echo "MSM_EXT_DISPLAY_ROOT=$OOT/mm-drivers/" ;;
