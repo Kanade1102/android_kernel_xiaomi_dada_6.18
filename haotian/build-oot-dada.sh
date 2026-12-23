@@ -196,10 +196,46 @@ for key in "${keys[@]}"; do
     sed -i 's/^#define TDM_MAX_SLOTS 4$/#define TDM_MAX_SLOTS 2/' "$amp"
     test "$(grep '^#define TDM_MAX_SLOTS ' "$amp" | sort -u)" = '#define TDM_MAX_SLOTS 2'
     sed -i '/COMP_CODEC("cs40l26-codec.1.auto", "cs40l26-pcm"),/d' "$links"
-    # Dada binds both CS35L43 amps on I2C bus 6 (6-0040, 6-0042), not bus 0.
-    sed -i 's/"cs35l43\.0-0042"/"cs35l43.6-0042"/g; s/"cs35l43\.0-0040"/"cs35l43.6-0040"/g' "$links"
-    grep -Fq 'COMP_CODEC("cs35l43.6-0042", "cs35l43-rx-0042")' "$links"
-    grep -Fq 'COMP_CODEC("cs35l43.6-0040", "cs35l43-rx-0040")' "$links"
+    # I2C adapter numbers vary across boots. Bind each RX DAI to its dada DT node.
+    grep -Fq '"cs35l43-rx-0042"' "$links"
+    grep -Fq '"cs35l43-rx-0040"' "$links"
+    python3 - "$OOT/audio-kernel/asoc/sun.c" <<'PY'
+from pathlib import Path
+import sys
+
+src = Path(sys.argv[1])
+text = src.read_text()
+anchor = '''				index = of_property_match_string(cdev->of_node,
+						"asoc-codec-names",'''
+block = r'''				if (dai_link[i].codecs[j].dai_name) {
+					const char *dai = dai_link[i].codecs[j].dai_name;
+					const char *path = NULL;
+
+					if (!strcmp(dai, "cs35l43-rx-0040"))
+						path = "/soc/qcom,qupv3_i2c_geni_se@9c0000/i2c@980000/cs35l43@40";
+					else if (!strcmp(dai, "cs35l43-rx-0042"))
+						path = "/soc/qcom,qupv3_i2c_geni_se@9c0000/i2c@980000/cs35l43@42";
+					if (path) {
+						np = of_find_node_by_path(path);
+						if (!np || !of_device_is_available(np) ||
+						    !of_device_is_compatible(np, "cirrus,cs35l43")) {
+							dev_err(cdev, "Invalid speaker node: %s\n", path);
+							of_node_put(np);
+							ret = -ENODEV;
+							goto err;
+						}
+						dai_link[i].codecs[j].of_node = np;
+						dai_link[i].codecs[j].name = NULL;
+						continue;
+					}
+				}
+
+'''
+if text.count(anchor) != 1:
+    raise SystemExit('Unexpected sun.c codec lookup')
+if block + anchor not in text:
+    src.write_text(text.replace(anchor, block + anchor))
+PY
     if grep -Fq 'cs40l26-pcm' "$links"; then
       echo 'Unexpected CS40L26 DAI in dada audio links' >&2
       exit 1
