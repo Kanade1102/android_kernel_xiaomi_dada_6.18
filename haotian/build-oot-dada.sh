@@ -185,6 +185,17 @@ if [ -d "$META" ]; then
 fi
 
 for key in "${keys[@]}"; do
+  if [[ $key == audio_core ]]; then
+    # Dada uses PMIC haptics, not Haotian's third CS40L26 playback codec.
+    links=$OOT/audio-kernel/asoc/msm_dailink.h
+    sed -i '/COMP_CODEC("cs40l26-codec.1.auto", "cs40l26-pcm"),/d' "$links"
+    grep -Fq 'COMP_CODEC("cs35l43.0-0042", "cs35l43-rx-0042")' "$links"
+    grep -Fq 'COMP_CODEC("cs35l43.0-0040", "cs35l43-rx-0040")' "$links"
+    if grep -Fq 'cs40l26-pcm' "$links"; then
+      echo 'Unexpected CS40L26 DAI in dada audio links' >&2
+      exit 1
+    fi
+  fi
   if [ "$key" = "ashmem" ] && [ -f "$KOUT/Module.symvers" ] && grep -Eq '[[:space:]]is_ashmem_file[[:space:]]+vmlinux' "$KOUT/Module.symvers"; then
     echo "=== skipping OOT ashmem (already built into vmlinux) ==="
     continue
