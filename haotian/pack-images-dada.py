@@ -266,22 +266,25 @@ def add_avb_footer(avb_bin, image, part_name, part_size, orig_avb):
 
 def build_boot_image(tools, kernel_image, stock_boot, part_size, workdir, boot_out):
     payload = os.path.join(workdir, "boot_payload.img")
-    if stock_boot and os.path.isfile(stock_boot):
-        tokens, _ = unpack_bootimg(tools["unpack"], stock_boot, os.path.join(workdir, "unp_boot"))
-        if opt_val(tokens, "--header_version") != "4":
-            die("stock boot header_version is not 4")
-        orig_avb = avb_inspect(tools["avb"], stock_boot)
-        new_tokens = replace_opt(tokens, "--kernel", kernel_image)
-        run([tools["mkbootimg"]] + new_tokens + ["-o", payload])
-    else:
-        orig_avb = {"props": []}
-        run([tools["mkbootimg"], "--header_version", "4",
-             "--kernel", kernel_image, "--pagesize", "4096", "-o", payload])
+    orig_avb = avb_inspect(tools["avb"], stock_boot)
+    props = dict(orig_avb["props"])
+    if orig_avb.get("partition_name") != "boot" or not all(
+        props.get("com.android.build.boot." + key)
+        for key in ("os_version", "fingerprint", "security_patch")
+    ):
+        die("stock boot missing required Android build properties")
+    tokens, _ = unpack_bootimg(tools["unpack"], stock_boot, os.path.join(workdir, "unp_boot"))
+    if opt_val(tokens, "--header_version") != "4":
+        die("stock boot header_version is not 4")
+    new_tokens = replace_opt(tokens, "--kernel", kernel_image)
+    run([tools["mkbootimg"]] + new_tokens + ["-o", payload])
     payload_size = os.path.getsize(payload)
     if payload_size > part_size:
         die(f"boot payload too large: {payload_size} > {part_size}")
     shutil.copy2(payload, boot_out)
     add_avb_footer(tools["avb"], boot_out, "boot", part_size, orig_avb)
+    if dict(avb_inspect(tools["avb"], boot_out)["props"]) != props:
+        die("boot build properties differ from stock")
     log(f"boot.img         : payload={payload_size} B, image={os.path.getsize(boot_out)} B, sha256={sha256_file(kernel_image)}")
 
 
@@ -402,7 +405,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--kernel", required=True, help="Path to uncompressed arm64 Image")
     ap.add_argument("--staging", required=True, help="Staging dir from gen-modules-load-dada.py")
-    ap.add_argument("--stock-boot", default="", help="Optional stock dada boot_a.img")
+    ap.add_argument("--stock-boot", required=True, help="Stock dada boot_a.img")
     ap.add_argument("--stock-vendor-boot", required=True, help="Stock dada vendor_boot_a.img")
     ap.add_argument("--out-dir", required=True, help="Output directory for packed .img files")
     ap.add_argument("--out-gki", default="", help="Optional GKI build output dir for count check")
@@ -418,7 +421,7 @@ def main():
     for p in (ags.staging, ags.stock_vendor_boot):
         if not os.path.exists(p):
             die("missing input: " + p)
-    if ags.stock_boot and not os.path.isfile(ags.stock_boot):
+    if not os.path.isfile(ags.stock_boot):
         die("missing stock boot: " + ags.stock_boot)
 
     tools = {
@@ -431,7 +434,7 @@ def main():
         "cpio": tool("cpio", "CPIO"),
     }
 
-    stock_boot_size = os.path.getsize(ags.stock_boot) if ags.stock_boot else 0
+    stock_boot_size = os.path.getsize(ags.stock_boot)
     boot_ps = ags.boot_partition_size or max(stock_boot_size, 100663296)
     vb_ps = ags.vendor_boot_partition_size or max(os.path.getsize(ags.stock_vendor_boot), 100663296)
     os.makedirs(ags.out_dir, exist_ok=True)

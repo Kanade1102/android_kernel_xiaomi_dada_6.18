@@ -11,7 +11,7 @@ on:
         type: string
         default: ''
       stock_url:
-        description: 'Optional direct URL to .tar.gz/.zip with stock dada vendor_boot_a.img, vendor_dlkm_a.img, system_dlkm_a.img (fallback: release tag stock-dada/stock-dada.tar.gz)'
+        description: 'Stock archive with boot_a.img, vendor_boot_a.img, vendor_dlkm_a.img, system_dlkm_a.img (default: stock-dada release)'
         type: string
         default: ''
 permissions:
@@ -147,11 +147,8 @@ jobs:
           HTTP_CODE=$(curl -sSL -w '%{http_code}' -o stock-archive "$URL" || true)
           if [ "$HTTP_CODE" != "200" ]; then
             rm -f stock-archive
-            echo "::warning::No stock dada archive found (HTTP $HTTP_CODE at $URL). Packing boot.img only."
-            python3 pack_boot.py out-gki-618/arch/arm64/boot/Image out-images/packed/boot.img
-            sha256sum out-images/packed/boot.img > out-images/packed/SHA256SUMS
-            echo "repacked_full=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::Stock dada archive unavailable (HTTP $HTTP_CODE)"
+            exit 1
           fi
           case "$(file -b stock-archive)" in
             *Zip*|*ZIP*) unzip -q -j stock-archive -d stock-dada ;;
@@ -164,7 +161,10 @@ jobs:
           STOCK_VD=$(ls stock-dada/vendor_dlkm_a.img stock-dada/vendor_dlkm.img 2>/dev/null | head -n1 || true)
           STOCK_SD=$(ls stock-dada/system_dlkm_a.img stock-dada/system_dlkm.img 2>/dev/null | head -n1 || true)
           STOCK_BOOT=$(ls stock-dada/boot_a.img stock-dada/boot.img 2>/dev/null | head -n1 || true)
-          test -n "$STOCK_VB" && test -n "$STOCK_VD" && test -n "$STOCK_SD"
+          if [[ -z "$STOCK_BOOT" || -z "$STOCK_VB" || -z "$STOCK_VD" || -z "$STOCK_SD" ]]; then
+            echo '::error::Stock archive must include boot, vendor_boot and both DLKM images'
+            exit 1
+          fi
           # Extract golden modules.load if missing from the archive
           if [ ! -f stock-dada/vendor_boot.modules.load ]; then
             mkdir -p /tmp/vb_ext
@@ -196,9 +196,7 @@ jobs:
             --stock-vendor-boot "$STOCK_VB"
             --out-dir out-images/packed --verify
           )
-          if [ -n "$STOCK_BOOT" ]; then
-            PACK_ARGS+=(--stock-boot "$STOCK_BOOT")
-          fi
+          PACK_ARGS+=(--stock-boot "$STOCK_BOOT")
           python3 haotian/pack-images-dada.py "${PACK_ARGS[@]}"
           echo "repacked_full=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
