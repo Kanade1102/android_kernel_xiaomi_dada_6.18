@@ -193,8 +193,10 @@ for key in "${keys[@]}"; do
     sed -i 's/^#define TDM_MAX_SLOTS 4$/#define TDM_MAX_SLOTS 2/' "$amp"
     test "$(grep '^#define TDM_MAX_SLOTS ' "$amp" | sort -u)" = '#define TDM_MAX_SLOTS 2'
     sed -i '/COMP_CODEC("cs40l26-codec.1.auto", "cs40l26-pcm"),/d' "$links"
-    grep -Fq 'COMP_CODEC("cs35l43.0-0042", "cs35l43-rx-0042")' "$links"
-    grep -Fq 'COMP_CODEC("cs35l43.0-0040", "cs35l43-rx-0040")' "$links"
+    # Dada binds both CS35L43 amps on I2C bus 6 (6-0040, 6-0042), not bus 0.
+    sed -i 's/"cs35l43\.0-0042"/"cs35l43.6-0042"/g; s/"cs35l43\.0-0040"/"cs35l43.6-0040"/g' "$links"
+    grep -Fq 'COMP_CODEC("cs35l43.6-0042", "cs35l43-rx-0042")' "$links"
+    grep -Fq 'COMP_CODEC("cs35l43.6-0040", "cs35l43-rx-0040")' "$links"
     if grep -Fq 'cs40l26-pcm' "$links"; then
       echo 'Unexpected CS40L26 DAI in dada audio links' >&2
       exit 1
