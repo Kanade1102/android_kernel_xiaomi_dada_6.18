@@ -55,13 +55,55 @@ static bool can_access_task(struct file *file, struct task_struct *task)
 		uid_eq(current_euid(), KUIDT_INIT(1000));
 }
 
-static ssize_t flag_write(struct file *file, const char __user *buf,
-			  size_t count, loff_t *pos)
+static int apply_task_flag(struct file *file, int tid, int value, bool set)
 {
 	struct task_struct *task;
 	struct flag_entry *entry;
+
+#ifdef ALLOW_CURRENT_TASK_PID
+	if (tid == -1) {
+		task = current;
+		get_task_struct(task);
+	} else
+#endif
+	{
+		if (tid <= 0 || tid > PID_MAX_DEFAULT)
+			return -EINVAL;
+		task = lookup_thread(tid);
+		if (!task)
+			return -ESRCH;
+	}
+	if (set && !valid_flag(value)) {
+		put_task_struct(task);
+		return -EINVAL;
+	}
+	if ((task->flags & PF_KTHREAD) ||
+	    !can_access_task(file, task)) {
+		put_task_struct(task);
+		return -EPERM;
+	}
+	mutex_lock(&flag_lock);
+	if (set) {
+		entry = find_entry(task);
+		if (!entry) {
+			entry = &flags[next_slot++ % ARRAY_SIZE(flags)];
+			*entry = (struct flag_entry){ .tid = task->pid, .start = task->start_boottime };
+		}
+		entry->value = update_flag(entry->value, value);
+	} else {
+		selected = task->pid;
+		selected_start = task->start_boottime;
+	}
+	mutex_unlock(&flag_lock);
+	put_task_struct(task);
+	return 0;
+}
+
+static ssize_t flag_write(struct file *file, const char __user *buf,
+			  size_t count, loff_t *pos)
+{
 	char input[64], *args, *arg;
-	int tid, value = 0;
+	int tid, value = 0, ret;
 	bool set;
 
 	if (!count || count >= sizeof(input))
@@ -77,34 +119,15 @@ static ssize_t flag_write(struct file *file, const char __user *buf,
 		return -EINVAL;
 	args = skip_spaces(args + 2);
 	arg = strsep(&args, " \t");
-	if (kstrtoint(arg, 10, &tid) || tid <= 0 || tid > PID_MAX_DEFAULT)
+	if (kstrtoint(arg, 10, &tid))
 		return -EINVAL;
-	if (set && (!args || kstrtoint(skip_spaces(args), 10, &value) || !valid_flag(value)))
+	if (set && (!args || kstrtoint(skip_spaces(args), 10, &value)))
 		return -EINVAL;
 	if (!set && args)
 		return -EINVAL;
-	task = lookup_thread(tid);
-	if (!task)
-		return -ESRCH;
-	if ((task->flags & PF_KTHREAD) ||
-	    !can_access_task(file, task)) {
-		put_task_struct(task);
-		return -EPERM;
-	}
-	mutex_lock(&flag_lock);
-	if (set) {
-		entry = find_entry(task);
-		if (!entry) {
-			entry = &flags[next_slot++ % ARRAY_SIZE(flags)];
-			*entry = (struct flag_entry){ .tid = task->pid, .start = task->start_boottime };
-		}
-		entry->value = update_flag(entry->value, value);
-	} else {
-		selected = tid;
-		selected_start = task->start_boottime;
-	}
-	mutex_unlock(&flag_lock);
-	put_task_struct(task);
+	ret = apply_task_flag(file, tid, value, set);
+	if (ret)
+		return ret;
 	return count;
 }
 
@@ -132,7 +155,7 @@ static ssize_t flag_read(struct file *file, char __user *buf, size_t count, loff
 	return simple_read_from_buffer(buf, count, pos, output, len);
 }
 
-static const struct proc_ops flag_ops = {
+static const struct proc_ops __maybe_unused flag_ops = {
 	.proc_read = flag_read,
 	.proc_write = flag_write,
 	.proc_lseek = default_llseek,
