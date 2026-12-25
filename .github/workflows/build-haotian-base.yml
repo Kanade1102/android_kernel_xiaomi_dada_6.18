@@ -122,16 +122,20 @@ jobs:
           export PATH="/usr/lib/llvm-22/bin:$PATH"
           # Upstream rustc 1.91.1 (non-AOSP) lacks Android's -Zomit-*-disambiguators flags.
           sed -i '/-Zomit-\(crate\|impl\)-disambiguators=y/d' /k/kernel-6.18/Makefile
-          # Match dada HyperOS 3 ADSP PD property IDs (0x2100b..0x21028) in qcom_adsp_pd_protocol.c.
+          # Match dada HyperOS 3 ADSP PD property IDs (0x2100b..0x21028) and drop 3 HyperOS 4-only IDs.
           python3 - <<'PY'
+          import re
           from pathlib import Path
           p = Path("/k/kernel-6.18/drivers/power/supply/mca/mca_protocol/protocol_pd/qcom_tcpc/qcom_adsp_pd_protocol.c")
           src = p.read_text()
           repls = [
+              ("\tPD_PROP_SUPPORT_KEEP_PDO = 0x2100b,\n", ""),
               ("PD_PROP_RESET_VSAFE0V = 0x2100c,", "PD_PROP_RESET_VSAFE0V = 0x2100b,"),
               ("PD_PROP_DATA_ROLE = 0x2100d,", "PD_PROP_DATA_ROLE = 0x2100c,"),
               ("PD_PROP_CURRENT_STATE = 0x2100e,", "PD_PROP_CURRENT_STATE = 0x2100d,"),
               ("PD_PROP_ADAPTER_ID = 0x2100f,", "PD_PROP_ADAPTER_ID = 0x2100e,"),
+              ("\tPD_PROP_USB_VENDOR_ID = 0x21010,\n", ""),
+              ("\tPD_PROP_PRODUCT_VDO = 0x21011,\n", ""),
               ("PD_PROP_ADAPTER_SVID = 0x21012,", "PD_PROP_ADAPTER_SVID = 0x2100f,"),
               ("PD_PROP_PD_VERIFIED = 0x21013,", "PD_PROP_PD_VERIFIED = 0x21010,"),
               ("PD_PROP_PDOS = 0x21014,", "PD_PROP_PDOS = 0x21011,"),
@@ -155,10 +159,37 @@ jobs:
               ("PD_PROP_SUSPEND_SUPPORT = 0x21029,", "PD_PROP_SUSPEND_SUPPORT = 0x21026,"),
               ("PD_PROP_ZIMI_CYPRESS = 0x2102a,", "PD_PROP_ZIMI_CYPRESS = 0x21027,"),
               ("PD_PROP_GEAR_SHIFT = 0x2102b,", "PD_PROP_GEAR_SHIFT = 0x21028,"),
+              (
+                  "\tret = adsp_pd_read_prop(PD_PROP_SUPPORT_KEEP_PDO,\n"
+                  "\t\t\t\t&pd->support_keep_pdo,\n"
+                  "\t\t\t\tsizeof(pd->support_keep_pdo));\n"
+                  "\tif (ret)\n"
+                  "\t\tmca_log_err(\"read keep PDO support failed: %d\\n\", ret);\n",
+                  "",
+              ),
+              (
+                  "\treturn adsp_pd_read_prop(PD_PROP_USB_VENDOR_ID, vendor_id,\n"
+                  "\t\t\t\t sizeof(*vendor_id));\n",
+                  "\treturn -EOPNOTSUPP;\n",
+              ),
+              (
+                  "\treturn adsp_pd_read_prop(PD_PROP_PRODUCT_VDO, product_vdo,\n"
+                  "\t\t\t\t sizeof(*product_vdo));\n",
+                  "\treturn -EOPNOTSUPP;\n",
+              ),
+              (
+                  "\tcase USBPD_UVDM_SUPPORT_KEEP_PDO:\n"
+                  "\t\tprop = PD_PROP_SUPPORT_KEEP_PDO;\n"
+                  "\t\tbreak;\n",
+                  "\tcase USBPD_UVDM_SUPPORT_KEEP_PDO:\n"
+                  "\t\treturn -EOPNOTSUPP;\n",
+              ),
           ]
           for old, new in repls:
-              assert src.count(old) == 1, f"Expected 1 occurrence of {old}"
+              assert src.count(old) == 1, f"Expected 1 occurrence of {old!r}"
               src = src.replace(old, new, 1)
+          ids = re.findall(r"PD_PROP_\w+\s*=\s*(0x[0-9a-fA-F]+)", src)
+          assert len(ids) == len(set(ids)), f"Duplicate PD_PROP wire IDs: {ids}"
           p.write_text(src)
           PY
           epoch=$(git -C /k/kernel-6.18 log -1 --format=%ct)
