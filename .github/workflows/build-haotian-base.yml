@@ -215,14 +215,15 @@ jobs:
               \t\treturn req_cur_ma;
               \tif (info->proc_data.adp_type != XM_CHARGER_TYPE_PPS)
               \t\treturn req_cur_ma;
+
+              \tsoc = strategy_class_fg_ops_get_soc();
+              \tif (soc < 1 || soc >= 80)
+              \t\treturn req_cur_ma;
+
               \tif (protocol_class_pd_get_pd_verifed(TYPEC_PORT_0, &verified) || !verified)
               \t\treturn req_cur_ma;
               \tif (protocol_class_pd_get_adapter_svid(TYPEC_PORT_0, &svid) ||
               \t    svid != MCA_MI_SVID)
-              \t\treturn req_cur_ma;
-
-              \tsoc = strategy_class_fg_ops_get_soc();
-              \tif (soc < 1 || soc >= 90)
               \t\treturn req_cur_ma;
 
               \tif (soc < 50)
@@ -231,10 +232,8 @@ jobs:
               \t\tcap_mw = 50000;
               \telse if (soc < 70)
               \t\tcap_mw = 35000;
-              \telse if (soc < 85)
-              \t\tcap_mw = 30000;
               \telse
-              \t\tcap_mw = 15000;
+              \t\tcap_mw = 30000;
 
               \tcap_ma = (int)div_u64((u64)cap_mw * 1000ULL, (u32)req_volt_mv);
               \tcap_ma = (cap_ma / MCA_MI_PPS_CUR_STEP_MA) * MCA_MI_PPS_CUR_STEP_MA;
