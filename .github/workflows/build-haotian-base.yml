@@ -192,6 +192,83 @@ jobs:
           assert len(ids) == len(set(ids)), f"Duplicate PD_PROP wire IDs: {ids}"
           p.write_text(src)
           PY
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("/k/kernel-6.18/drivers/power/supply/mca/mca_strategy/strategy_charger/mca_strategy_quickchg.c")
+          src = p.read_text()
+
+          helper = """#define MCA_MI_SVID 0x2717U
+#define MCA_MI_PPS_CUR_STEP_MA 50
+#define MCA_MI_PPS_CUR_MIN_MA 1000
+
+static int mca_quick_charge_cap_mi_pps_cur(
+\tconst struct mca_quick_charge_info *info, int req_volt_mv, int req_cur_ma)
+{
+\tunsigned int svid = 0;
+\tint verified = 0;
+\tint soc, cap_mw, cap_ma;
+
+\tif (!info || !info->online || req_volt_mv < 3000 || req_cur_ma <= 0)
+\t\treturn req_cur_ma;
+\tif (info->proc_data.adp_type != XM_CHARGER_TYPE_PPS)
+\t\treturn req_cur_ma;
+\tif (protocol_class_pd_get_pd_verifed(TYPEC_PORT_0, &verified) || !verified)
+\t\treturn req_cur_ma;
+\tif (protocol_class_pd_get_adapter_svid(TYPEC_PORT_0, &svid) ||
+\t    svid != MCA_MI_SVID)
+\t\treturn req_cur_ma;
+
+\tsoc = strategy_class_fg_ops_get_soc();
+\tif (soc < 1 || soc >= 90)
+\t\treturn req_cur_ma;
+
+\tif (soc < 50)
+\t\tcap_mw = 55000;
+\telse if (soc < 60)
+\t\tcap_mw = 50000;
+\telse if (soc < 70)
+\t\tcap_mw = 35000;
+\telse if (soc < 85)
+\t\tcap_mw = 30000;
+\telse
+\t\tcap_mw = 15000;
+
+\tcap_ma = (int)div_u64((u64)cap_mw * 1000ULL, (u32)req_volt_mv);
+\tcap_ma = (cap_ma / MCA_MI_PPS_CUR_STEP_MA) * MCA_MI_PPS_CUR_STEP_MA;
+\tif (cap_ma < MCA_MI_PPS_CUR_MIN_MA)
+\t\tcap_ma = MCA_MI_PPS_CUR_MIN_MA;
+
+\treturn min(req_cur_ma, cap_ma);
+}
+
+"""
+          anchor_fn = "static int\nmca_quick_charge_req_adp_volt_and_cur(struct mca_quick_charge_info *info)\n"
+          old_call = (
+              "\t\tif (!info->pd_switch_to_pmic) {\n"
+              "\t\t\tprotocol_class_set_adapter_volt_and_curr(\n"
+              "\t\t\t\tinfo->proc_data.cur_protocol,\n"
+              "\t\t\t\tinfo->proc_data.cur_adp_volt,\n"
+              "\t\t\t\tinfo->proc_data.cur_adp_cur);\n"
+              "\t\t} else {"
+          )
+          new_call = (
+              "\t\tif (!info->pd_switch_to_pmic) {\n"
+              "\t\t\tint req_cur = mca_quick_charge_cap_mi_pps_cur(\n"
+              "\t\t\t\tinfo, info->proc_data.cur_adp_volt,\n"
+              "\t\t\t\tinfo->proc_data.cur_adp_cur);\n"
+              "\t\t\tprotocol_class_set_adapter_volt_and_curr(\n"
+              "\t\t\t\tinfo->proc_data.cur_protocol,\n"
+              "\t\t\t\tinfo->proc_data.cur_adp_volt,\n"
+              "\t\t\t\treq_cur);\n"
+              "\t\t} else {"
+          )
+          assert src.count(anchor_fn) == 1, "Expected 1 occurrence of req_adp_volt_and_cur"
+          assert src.count(old_call) == 1, "Expected 1 occurrence of set_adapter_volt_and_curr in req_adp_volt_and_cur"
+          src = src.replace(anchor_fn, helper + anchor_fn, 1)
+          src = src.replace(old_call, new_call, 1)
+          p.write_text(src)
+          PY
           epoch=$(git -C /k/kernel-6.18 log -1 --format=%ct)
           GIT_AUTHOR_DATE="@$epoch +0000" GIT_COMMITTER_DATE="@$epoch +0000" \
             git -C /k/kernel-6.18 -c user.name=ci -c user.email=ci@local commit -am "ci: integrate Nova and adapt rustc flags"
