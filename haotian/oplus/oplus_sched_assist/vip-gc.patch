@@ -1,0 +1,59 @@
+--- a/vip_sched.h
++++ b/vip_sched.h
+@@ -33,6 +33,7 @@
+ 	int prio;
+ 	int orig_prio;
+ 	struct list_head entry;
++	bool art_gc;
+ };
+ 
+ /* On ACK 6.18, store struct vip_task directly in task_struct->android_oem_data1
+--- a/vip_sched.c
++++ b/vip_sched.c
+@@ -628,6 +628,8 @@
+ 		dequeue_vip_task(rq, p);
+ 	}
+ 
++	/* A subsequent Xiaomi update supersedes our temporary hint. */
++	vip->art_gc = false;
+ 	vip->prio = prio;
+ 
+ 	if (set_orig)
+@@ -664,6 +666,29 @@
+ 	return 0;
+ }
+ EXPORT_SYMBOL_GPL(set_vip_prio);
++
++/* Called only for system_server ART GC. Never replace a native VIP request. */
++int dada_art_gc_hint(struct task_struct *p, bool enable)
++{
++	struct rq_flags rf;
++	struct rq *rq = task_rq_lock(p, &rf);
++	struct vip_task *vip = task_to_vip(p);
++	int ret = 0;
++
++	if (enable) {
++		if (!vip->prio && !vip->orig_prio && is_fair_task(p) &&
++		    !p->exit_state && !(p->flags & PF_EXITING) &&
++		    per_cpu(vip_rq, cpu_of(rq)).vip_list.next) {
++			ret = set_vip_prio_locked(p, 1, false);
++			vip->art_gc = !ret;
++		}
++	} else if (vip->art_gc) {
++		ret = set_vip_prio_locked(p, vip->orig_prio, false);
++	}
++	task_rq_unlock(rq, p, &rf);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(dada_art_gc_hint);
+ 
+ void inherit_vip_prio(struct task_struct *src_p,
+ 		struct task_struct *dst_p)
+@@ -1068,6 +1093,7 @@
+ 		return;
+ 	vip->prio = 0;
+ 	vip->orig_prio = 0;
++	vip->art_gc = false;
+ 	INIT_LIST_HEAD(&vip->entry);
+ }
+ EXPORT_SYMBOL_GPL(vip_init_task);

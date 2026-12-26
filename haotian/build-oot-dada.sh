@@ -191,6 +191,14 @@ if [ -d "$META" ]; then
 fi
 
 for key in "${keys[@]}"; do
+  if [[ $key == vip_sched ]]; then
+    vip_patch="$ROOT/haotian/oplus/oplus_sched_assist/vip-gc.patch"
+    apply=(git -C "$META" apply --directory=mihw-618/vip_sched)
+    if ! "${apply[@]}" --reverse --check --quiet "$vip_patch"; then
+      "${apply[@]}" "$vip_patch"
+    fi
+    grep -Fq 'EXPORT_SYMBOL_GPL(dada_art_gc_hint);' "${MODDIR[vip_sched]}/vip_sched.c"
+  fi
   if [[ $key == audio_core ]]; then
     # Dada uses PMIC haptics, not Haotian's third CS40L26 playback codec.
     links=$OOT/audio-kernel/asoc/msm_dailink.h

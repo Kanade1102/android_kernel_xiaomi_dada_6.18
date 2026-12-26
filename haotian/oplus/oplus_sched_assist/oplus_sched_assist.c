@@ -19,6 +19,7 @@ static unsigned long update_flag(unsigned long old, int v)
 	return old | BIT(v);
 }
 #include "task_flags.h"
+#include "ux_task_app.h"
 
 #define SA_SCENE_OPT_SET BIT(7)
 static atomic_t scene = ATOMIC_INIT(0);
@@ -120,6 +121,7 @@ static int __init assist_init(void)
 	if (!dir || !system_node(dir, "sched_assist_scene", &scene_ops) ||
 	    !system_node(dir, "sched_impt_task", &impt_ops) ||
 	    !proc_create("im_flag", 0666, dir, &flag_ops) ||
+	    !proc_create_data("ux_task_app", 0666, dir, &ux_ops, &own_group) ||
 	    !proc_create_data("im_flag_app", 0666, dir, &flag_ops, &own_group)) {
 		proc_remove(scheduler_dir);
 		return -ENOMEM;
