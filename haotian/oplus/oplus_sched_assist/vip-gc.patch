@@ -1,29 +1,34 @@
---- a/vip_sched.h
-+++ b/vip_sched.h
-@@ -33,6 +33,7 @@
- 	int prio;
- 	int orig_prio;
- 	struct list_head entry;
-+	bool art_gc;
- };
- 
- /* On ACK 6.18, store struct vip_task directly in task_struct->android_oem_data1
 --- a/vip_sched.c
 +++ b/vip_sched.c
-@@ -628,6 +628,8 @@
+@@ -609,6 +609,14 @@ static void dequeue_vip_task(struct rq *rq, struct task_struct *p)
+ 	trace_queue_vip_task(false, cpu_of(rq), vrq, p->pid);
+ }
+ 
++/* mi_game stores its game pointer at android_oem_data1[3]. */
++static_assert(sizeof(struct vip_task) <= 3 * sizeof(u64));
++
++/* ux_task_app serializes GC hints and pins the one owner until release.
++ * Native updates are serialized against that task by its rq lock.
++ */
++static struct task_struct *art_gc_owner;
++
+ int set_vip_prio_locked(struct task_struct *p, int prio, bool set_orig)
+ {
+ 	struct rq *rq = task_rq(p);
+@@ -628,6 +636,9 @@ int set_vip_prio_locked(struct task_struct *p, int prio, bool set_orig)
  		dequeue_vip_task(rq, p);
  	}
  
-+	/* A subsequent Xiaomi update supersedes our temporary hint. */
-+	vip->art_gc = false;
++	/* Native priority updates supersede a pending ART restore. */
++	if (READ_ONCE(art_gc_owner) == p)
++		WRITE_ONCE(art_gc_owner, NULL);
  	vip->prio = prio;
  
  	if (set_orig)
-@@ -664,6 +666,29 @@
- 	return 0;
+@@ -665,6 +676,30 @@ int set_vip_prio(struct task_struct *p, int prio, bool set_orig)
  }
  EXPORT_SYMBOL_GPL(set_vip_prio);
-+
+ 
 +/* Called only for system_server ART GC. Never replace a native VIP request. */
 +int dada_art_gc_hint(struct task_struct *p, bool enable)
 +{
@@ -37,23 +42,17 @@
 +		    !p->exit_state && !(p->flags & PF_EXITING) &&
 +		    per_cpu(vip_rq, cpu_of(rq)).vip_list.next) {
 +			ret = set_vip_prio_locked(p, 1, false);
-+			vip->art_gc = !ret;
++			if (!ret)
++				WRITE_ONCE(art_gc_owner, p);
 +		}
-+	} else if (vip->art_gc) {
++	} else if (READ_ONCE(art_gc_owner) == p) {
 +		ret = set_vip_prio_locked(p, vip->orig_prio, false);
 +	}
 +	task_rq_unlock(rq, p, &rf);
 +	return ret;
 +}
 +EXPORT_SYMBOL_GPL(dada_art_gc_hint);
- 
++
  void inherit_vip_prio(struct task_struct *src_p,
  		struct task_struct *dst_p)
-@@ -1068,6 +1093,7 @@
- 		return;
- 	vip->prio = 0;
- 	vip->orig_prio = 0;
-+	vip->art_gc = false;
- 	INIT_LIST_HEAD(&vip->entry);
- }
- EXPORT_SYMBOL_GPL(vip_init_task);
+ {
