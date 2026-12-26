@@ -1,0 +1,12 @@
+--- a/product/bin/init.oplus.nandswap.sh
++++ b/product/bin/init.oplus.nandswap.sh
+@@ -904,6 +904,9 @@
+ 			# 2020 is just a magic number, must be consistent with the definition SWAP_NANDSWAP_PRIO in include/linux/swap.h
+ 			swapon $loop_device -p 2020
+ 			echo 1 > /proc/nandswap/fn_enable
++		elif [ -b "$loop_device" ] && mkswap "$loop_device" && swapon "$loop_device" -p 2020; then
++			# Plain loop swap is not Oplus HybridSwap; keep its memcg flags off.
++			return 0
+ 		else
+ 			losetup -d $loop_device
+ 			rm -rf $swapfile_path
