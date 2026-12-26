@@ -1,12 +1,31 @@
 --- a/product/bin/init.oplus.nandswap.sh
 +++ b/product/bin/init.oplus.nandswap.sh
-@@ -904,6 +904,9 @@
+@@ -832,6 +832,17 @@
+ 	fi
+ 
+ 	local real_sz=$(expr $nandswap_sz_mb \* 1024 \* 1024 \/ $NANDSWAP_SZ_RATIO)
++	# Plain swap has no HybridSwap compression. Reserve the configured storage minimum.
++	if [ "$hybridswap_has_insmod" = 0 ] && [ ! -f /proc/nandswap/fn_enable ]; then
++		case "$nandswap_sz_mb" in 4096|8192|12288) ;; *) write_nandswap_err "$ERR_CHECKSZ"; return 22 ;; esac
++		local free_kb=$(df -k /data | tail -1 | awk '{print $4}')
++		local min_gb=$(getprop persist.sys.oplus.nandswap.storage.min)
++		case "$min_gb" in ''|*[!0-9]*) min_gb=19 ;; esac
++		if ! [ "$free_kb" -ge $(((nandswap_sz_mb + min_gb * 1024) * 1024)) ]; then
++			write_nandswap_err "$ERR_CHECKSZ"; return 22
++		fi
++		real_sz=$(expr "$nandswap_sz_mb" \* 1048576)
++	fi
+ 	local offs=$(expr $real_sz \* $zram2ufs_ratio \/ 100)
+ 
+ 	touch $swapfile_path
+@@ -904,6 +915,10 @@
  			# 2020 is just a magic number, must be consistent with the definition SWAP_NANDSWAP_PRIO in include/linux/swap.h
  			swapon $loop_device -p 2020
  			echo 1 > /proc/nandswap/fn_enable
-+		elif [ -b "$loop_device" ] && mkswap "$loop_device" && swapon "$loop_device" -p 2020; then
-+			# Plain loop swap is not Oplus HybridSwap; keep its memcg flags off.
-+			return 0
++		elif [ -b "$loop_device" ] && mkswap "$loop_device" && swapon -p 2020 "$loop_device"; then
++			setprop "$prop_nandswap_curr" "$((nandswap_sz_mb / 1024))"
++			setprop "$prop_nandswap_err" 0
++			setprop "$prop_condition" true
  		else
  			losetup -d $loop_device
  			rm -rf $swapfile_path
