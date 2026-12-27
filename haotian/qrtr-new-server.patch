@@ -1,0 +1,52 @@
+--- a/net/qrtr/af_qrtr.c
++++ b/net/qrtr/af_qrtr.c
+@@ -1026,6 +1026,26 @@
+ 	qrtr_local_enqueue(NULL, skb, type, from, to);
+ 
+ 	return 0;
++}
++
++/* Same and adjacent QRTR networks discover each other without an AP relay. */
++static bool qrtr_skip_announcement(struct qrtr_node *dst, u32 server)
++{
++	struct qrtr_node *src;
++	bool skip;
++
++	if (server == qrtr_local_nid)
++		return false;
++
++	src = qrtr_node_lookup(server);
++	if (!src)
++		return false;
++
++	skip = src == dst || READ_ONCE(dst->nid) == QRTR_EP_NID_AUTO ||
++	       max(src->net_id, dst->net_id) - min(src->net_id, dst->net_id) <= 1;
++	qrtr_node_release(src);
++
++	return skip;
+ }
+ 
+ static int qrtr_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
+@@ -1120,6 +1140,22 @@
+ 	}
+ 
+ 	type = le32_to_cpu(qrtr_type);
++	if (node && addr->sq_port == QRTR_PORT_CTRL &&
++	    type == QRTR_TYPE_NEW_SERVER) {
++		struct qrtr_ctrl_pkt pkt;
++
++		if (skb_copy_bits(skb, 0, &pkt, sizeof(pkt))) {
++			rc = -EINVAL;
++			kfree_skb(skb);
++			goto out_node;
++		}
++		if (qrtr_skip_announcement(node, le32_to_cpu(pkt.server.node))) {
++			rc = len;
++			kfree_skb(skb);
++			goto out_node;
++		}
++	}
++
+ 	rc = enqueue_fn(node, skb, type, &ipc->us, addr);
+ 	if (rc >= 0)
+ 		rc = len;
