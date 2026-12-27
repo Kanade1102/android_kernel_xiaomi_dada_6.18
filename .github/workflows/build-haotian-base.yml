@@ -131,6 +131,7 @@ jobs:
 
           helper = textwrap.dedent("""\
               #define MCA_MI_SVID 0x2717U
+              #define MCA_MI_PPS_TARGET_MW 50000
               #define MCA_MI_PPS_CUR_STEP_MA 50
               #define MCA_MI_PPS_CUR_MIN_MA 1000
 
@@ -139,7 +140,7 @@ jobs:
               {
               \tunsigned int svid = 0;
               \tint verified = 0;
-              \tint soc, cap_mw, cap_ma;
+              \tint soc, cap_ma;
 
               \tif (!info || !info->online || req_volt_mv < 3000 || req_cur_ma <= 0)
               \t\treturn req_cur_ma;
@@ -147,7 +148,7 @@ jobs:
               \t\treturn req_cur_ma;
 
               \tsoc = strategy_class_fg_ops_get_soc();
-              \tif (soc < 1 || soc >= 80)
+              \tif (soc < 1 || soc >= 50)
               \t\treturn req_cur_ma;
 
               \tif (protocol_class_pd_get_pd_verifed(TYPEC_PORT_0, &verified) || !verified)
@@ -156,16 +157,7 @@ jobs:
               \t    svid != MCA_MI_SVID)
               \t\treturn req_cur_ma;
 
-              \tif (soc < 50)
-              \t\tcap_mw = 55000;
-              \telse if (soc < 60)
-              \t\tcap_mw = 50000;
-              \telse if (soc < 70)
-              \t\tcap_mw = 35000;
-              \telse
-              \t\tcap_mw = 30000;
-
-              \tcap_ma = (int)div_u64((u64)cap_mw * 1000ULL, (u32)req_volt_mv);
+              \tcap_ma = (int)div_u64((u64)MCA_MI_PPS_TARGET_MW * 1000ULL, (u32)req_volt_mv);
               \tcap_ma = (cap_ma / MCA_MI_PPS_CUR_STEP_MA) * MCA_MI_PPS_CUR_STEP_MA;
               \tif (cap_ma < MCA_MI_PPS_CUR_MIN_MA)
               \t\tcap_ma = MCA_MI_PPS_CUR_MIN_MA;
