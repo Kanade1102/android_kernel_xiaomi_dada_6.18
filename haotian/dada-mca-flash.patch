@@ -1,0 +1,61 @@
+--- a/drivers/power/supply/qti_battery_charger.c
++++ b/drivers/power/supply/qti_battery_charger.c
+@@ -558,6 +558,13 @@
+ 		bcdev->notify_en = false;
+ }
+ 
++/*
++ * Xiaomi's MCA driver owns the real battery supply instead of the QTI
++ * battery charger device. Its drvdata is not a struct battery_chg_dev.
++ */
++#define MCA_BATTERY_RESISTANCE_UOHM	100000
++static const struct power_supply_desc batt_psy_desc;
++
+ /**
+  * qti_battery_charger_get_prop() - Gets the property being requested
+  *
+@@ -575,7 +582,7 @@
+ 	struct psy_state *pst;
+ 	int rc = 0;
+ 
+-	if (prop_id >= BATTERY_CHARGER_PROP_MAX)
++	if (!name || !val || prop_id >= BATTERY_CHARGER_PROP_MAX)
+ 		return -EINVAL;
+ 
+ 	if (strcmp(name, "battery") && strcmp(name, "usb") &&
+@@ -586,10 +593,23 @@
+ 	if (!psy)
+ 		return -ENODEV;
+ 
++	if (prop_id == BATTERY_RESISTANCE && !strcmp(name, "battery") &&
++	    psy->desc != &batt_psy_desc) {
++		rc = -ENODEV;
++		if (psy->dev.parent &&
++		    of_device_is_compatible(psy->dev.parent->of_node,
++					    "mca,business_battery")) {
++			*val = MCA_BATTERY_RESISTANCE_UOHM;
++			rc = 0;
++		}
++		goto out_put;
++	}
++
+ 	bcdev = power_supply_get_drvdata(psy);
+-	power_supply_put(psy);
+-	if (!bcdev)
+-		return -ENODEV;
++	if (!bcdev) {
++		rc = -ENODEV;
++		goto out_put;
++	}
+ 
+ 	switch (prop_id) {
+ 	case BATTERY_RESISTANCE:
+@@ -602,6 +622,8 @@
+ 		break;
+ 	}
+ 
++out_put:
++	power_supply_put(psy);
+ 	return rc;
+ }
+ EXPORT_SYMBOL(qti_battery_charger_get_prop);

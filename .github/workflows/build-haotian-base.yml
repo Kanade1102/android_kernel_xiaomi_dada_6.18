@@ -193,6 +193,7 @@ jobs:
           p.write_text(src)
           PY
           git -C /k/kernel-6.18 apply --whitespace=error /k/haotian/qrtr-new-server.patch
+          git -C /k/kernel-6.18 apply --whitespace=error /k/haotian/dada-mca-flash.patch
           epoch=$(git -C /k/kernel-6.18 log -1 --format=%ct)
           GIT_AUTHOR_DATE="@$epoch +0000" GIT_COMMITTER_DATE="@$epoch +0000" \
             git -C /k/kernel-6.18 -c user.name=ci -c user.email=ci@local commit -am "ci: integrate Nova and adapt rustc flags"
