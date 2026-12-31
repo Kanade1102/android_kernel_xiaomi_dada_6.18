@@ -122,6 +122,13 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: /drivers/power/supply/mca/mca_hardware_monitor/mca_pwm_fan.c
+      - uses: actions/checkout@v4
+        with:
+          repository: SukiSU-Nova/SukiSU-Nova
+          ref: c60f21b9e00e35e898f8d21e0612465b76b9beec
+          path: KernelSU
+          fetch-depth: 0
+          persist-credentials: false
       - name: Prepare Xiaomi EROFS partial decompression hook
         run: bash compat.sh sources prepare
       - name: Prepare Xiaomi power and thermal interfaces
@@ -182,7 +189,14 @@ jobs:
           # The partition classifier needs the unmodified GKI module selection.
           sed -i '/^\$M gki_defconfig/a cp "$O/.config" "$O/.config.gki-defconfig-base"' tools/config_gki.sh
           grep -Fq 'cp "$O/.config" "$O/.config.gki-defconfig-base"' tools/config_gki.sh
-          sed -i 's/-e KSU -e NOMOUNT -e FGETPRIORITY/-d KSU -d NOMOUNT -d FGETPRIORITY/;s/CMDLINE_EXTEND KSU NOMOUNT FGETPRIORITY /CMDLINE_EXTEND /' tools/config_gki.sh
+          drivers=src/common/drivers
+          test -f "$GITHUB_WORKSPACE/KernelSU/kernel/Kconfig"
+          ln -sfnT "$GITHUB_WORKSPACE/KernelSU/kernel" "$drivers/kernelsu"
+          grep -Fxq 'obj-$(CONFIG_KSU) += kernelsu/' "$drivers/Makefile" || \
+            printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$drivers/Makefile"
+          grep -Fxq 'source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig" || \
+            sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig"
+          sed -i 's/-e NOMOUNT -e FGETPRIORITY/-d NOMOUNT -d FGETPRIORITY/;s/NOMOUNT FGETPRIORITY //' tools/config_gki.sh
           if [[ '${{ inputs.early_debug }}' == true ]]; then
             sed -i '/^\$M olddefconfig/i bash "$ROOT/tools/early-debug.sh" "$C" "$O"' tools/config_gki.sh
             cp ../../early-debug.sh tools/
@@ -202,6 +216,7 @@ jobs:
         run: |
           {
             git -C sources rev-parse HEAD
+            git -C KernelSU rev-parse HEAD
             printf 'OP13_PERF=%s OP13_LOGGER=%s OP13_MEMCOMP=%s early_debug=%s\n' \
               "$OP13_PERF" "$OP13_LOGGER" "$OP13_MEMCOMP" '${{ inputs.early_debug }}'
             sha256sum sources/sources.lock sources/port/tools/config_gki.sh host.sh early-debug.sh
@@ -236,7 +251,9 @@ jobs:
             grep '^CONFIG_CMDLINE=' out/gki/.config | grep -F 'earlycon ignore_loglevel initcall_debug panic=15'
             cp out/gki/{.config,System.map} "$GITHUB_WORKSPACE/"
           fi
-          if grep -E '^CONFIG_(KSU|NOMOUNT|FGETPRIORITY)=y' out/gki/.config; then exit 1; fi
+          grep -Fx CONFIG_KSU=y out/gki/.config
+          grep -w kernelsu_init out/gki/System.map
+          if grep -E '^CONFIG_(NOMOUNT|FGETPRIORITY)=y' out/gki/.config; then exit 1; fi
       - uses: actions/cache/save@v4
         if: steps.core.outputs.cache-hit != 'true' && steps.gki.outcome == 'success'
         with:
@@ -268,7 +285,7 @@ jobs:
       - uses: actions/cache/restore@v4
         id: soc
         with:
-          key: dada-native-soc-v1-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}
+          key: dada-native-soc-v2-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}
           path: |
             sources/port/src/soc
             sources/port/out/soc-*
@@ -276,7 +293,47 @@ jobs:
         id: soc_build
         if: steps.soc.outputs.cache-hit != 'true'
         working-directory: sources/port
-        run: cd /k/port && bash scripts/build_soc.sh
+        run: |
+          cd /k/port
+          # The SoC build resets tracked sources before applying compatibility edits.
+          cat > out/dada-flash.py <<'PY'
+          from pathlib import Path
+          import sys
+
+          p = Path(sys.argv[1])
+          src = p.read_text()
+          if 'MCA_BATTERY_RESISTANCE_UOHM' in src:
+              sys.exit(0)
+          start = src.index('int qti_battery_charger_get_prop(const char *name,')
+          end = src.index('EXPORT_SYMBOL(qti_battery_charger_get_prop);', start)
+          fn = src[start:end]
+          anchor = '\tbcdev = power_supply_get_drvdata(psy);'
+          if fn.count(anchor) != 1:
+              raise SystemExit('Unexpected QTI battery getter')
+          decl = '''#define MCA_BATTERY_RESISTANCE_UOHM 100000
+          static const struct power_supply_desc batt_psy_desc;
+
+          '''
+          guard = '''\t/* MCA owns battery; its drvdata is not a battery_chg_dev. */
+          \tif (prop_id == BATTERY_RESISTANCE && !strcmp(name, "battery") &&
+          \t    psy->desc != &batt_psy_desc) {
+          \t\trc = -ENODEV;
+          \t\tif (psy->dev.parent && of_device_is_compatible(
+          \t\t\t    psy->dev.parent->of_node, "mca,business_battery")) {
+          \t\t\t*val = MCA_BATTERY_RESISTANCE_UOHM;
+          \t\t\trc = 0;
+          \t\t}
+          \t\tpower_supply_put(psy);
+          \t\treturn rc;
+          \t}
+
+          '''
+          fn = fn.replace('if (prop_id >=', 'if (!name || !val || prop_id >=', 1)
+          p.write_text(src[:start] + decl + fn.replace(anchor, guard + anchor) + src[end:])
+          PY
+          sed -i '/^git -C "\$S" checkout -q -- \.$/a python3 "$ROOT/out/dada-flash.py" "$S/drivers/power/supply/qti_battery_charger.c"' scripts/build_soc.sh
+          grep -Fq 'dada-flash.py' scripts/build_soc.sh
+          bash scripts/build_soc.sh
       - uses: actions/cache/save@v4
         if: steps.soc.outputs.cache-hit != 'true' && steps.soc_build.outcome == 'success'
         with:
@@ -291,7 +348,59 @@ jobs:
       - name: Xiaomi charging, thermal and GPIO
         id: power
         shell: bash
-        run: bash dada.sh /k power 2>&1 | tee sources/port/out/power.log
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          p = Path('/k/power/drivers/power/supply/mca/mca_strategy/strategy_charger/mca_strategy_quickchg.c')
+          src = p.read_text()
+          if 'mca_quick_charge_cap_mi_pps_cur' in src:
+              sys.exit(0)
+          helper = '''#define MCA_MI_SVID 0x2717U
+          #define MCA_MI_PPS_TARGET_MW 50000
+          #define MCA_MI_PPS_CUR_STEP_MA 50
+          #define MCA_MI_PPS_CUR_MIN_MA 1000
+
+          static int mca_quick_charge_cap_mi_pps_cur(
+          \tconst struct mca_quick_charge_info *info, int req_volt_mv, int req_cur_ma)
+          {
+          \tunsigned int svid = 0;
+          \tint verified = 0;
+          \tint soc, cap_ma;
+
+          \tif (!info || !info->online || req_volt_mv < 3000 || req_cur_ma <= 0)
+          \t\treturn req_cur_ma;
+          \tif (info->proc_data.adp_type != XM_CHARGER_TYPE_PPS)
+          \t\treturn req_cur_ma;
+          \tsoc = strategy_class_fg_ops_get_soc();
+          \tif (soc < 1 || soc >= 50)
+          \t\treturn req_cur_ma;
+          \tif (protocol_class_pd_get_pd_verifed(TYPEC_PORT_0, &verified) || !verified)
+          \t\treturn req_cur_ma;
+          \tif (protocol_class_pd_get_adapter_svid(TYPEC_PORT_0, &svid) ||
+          \t    svid != MCA_MI_SVID)
+          \t\treturn req_cur_ma;
+          \tcap_ma = (int)div_u64((u64)MCA_MI_PPS_TARGET_MW * 1000ULL, (u32)req_volt_mv);
+          \tcap_ma = (cap_ma / MCA_MI_PPS_CUR_STEP_MA) * MCA_MI_PPS_CUR_STEP_MA;
+          \tif (cap_ma < MCA_MI_PPS_CUR_MIN_MA)
+          \t\tcap_ma = MCA_MI_PPS_CUR_MIN_MA;
+          \treturn min(req_cur_ma, cap_ma);
+          }
+
+          '''
+          start = src.index('static int\nmca_quick_charge_req_adp_volt_and_cur(')
+          end = src.index('\n}', start)
+          fn = src[start:end]
+          branch = '\t\tif (!info->pd_switch_to_pmic) {\n'
+          call = branch + '\t\t\tprotocol_class_set_adapter_volt_and_curr(\n\t\t\t\tinfo->proc_data.cur_protocol,\n\t\t\t\tinfo->proc_data.cur_adp_volt,\n\t\t\t\tinfo->proc_data.cur_adp_cur);'
+          if fn.count(call) != 1:
+              raise SystemExit('Unexpected MCA adapter request')
+          new = branch + '\t\t\tint req_cur = mca_quick_charge_cap_mi_pps_cur(\n\t\t\t\tinfo, info->proc_data.cur_adp_volt,\n\t\t\t\tinfo->proc_data.cur_adp_cur);\n'
+          new += call[len(branch):].replace('info->proc_data.cur_adp_cur', 'req_cur')
+          p.write_text(src[:start] + helper + fn.replace(call, new) + src[end:])
+          PY
+          bash dada.sh /k power 2>&1 | tee sources/port/out/power.log
       - name: Dada CS35L43, MiTEE and Xiaomi diagnostics
         if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
         shell: bash
