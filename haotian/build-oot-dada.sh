@@ -199,6 +199,56 @@ for key in "${keys[@]}"; do
     fi
     grep -Fq 'EXPORT_SYMBOL_GPL(dada_art_gc_hint);' "${MODDIR[vip_sched]}/vip_sched.c"
   fi
+  if [[ $key == graphics ]]; then
+    python3 - "$OOT/graphics-kernel/adreno.c" <<'PY'
+from pathlib import Path
+import sys
+
+src = Path(sys.argv[1])
+text = src.read_text()
+parser = 'static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,'
+end = '''level->bus_max = level->bus_freq;
+		kgsl_of_property_read_ddrtype(child,
+			"qcom,bus-max", &level->bus_max);
+	}
+'''
+param = '''static unsigned int gpu_uv_steps = 1;
+module_param(gpu_uv_steps, uint, 0444);
+MODULE_PARM_DESC(gpu_uv_steps, "Shift GPU RPMh voltage corners down by N steps");
+
+'''
+shift = r'''
+	if (gpu_uv_steps && pwr->num_pwrlevels > 1) {
+		u32 i, last = pwr->num_pwrlevels - 1;
+
+		for (i = 0; i < last; i++) {
+			u32 dst = i + min(gpu_uv_steps, last - i);
+			u32 new_v = pwr->pwrlevels[dst].voltage_level;
+
+			if (new_v && new_v < pwr->pwrlevels[i].voltage_level)
+				pwr->pwrlevels[i].voltage_level = new_v;
+		}
+		dev_info(device->dev, "dada GPU undervolt: shifted %u corner step(s)\n",
+			gpu_uv_steps);
+	}
+'''
+if text.count(parser) != 1 or text.count(end) != 1 or text.index(end) < text.index(parser):
+    raise SystemExit('Unexpected adreno.c power level parser')
+if 'gpu_uv_steps' not in text:
+    src.write_text(text.replace(parser, param + parser).replace(end, end + shift))
+elif param + parser not in text or end + shift not in text:
+    raise SystemExit('Conflicting GPU undervolt patch')
+PY
+    grep -Fq 'dada GPU undervolt:' "$OOT/graphics-kernel/adreno.c"
+  fi
+  if [[ $key == camera ]]; then
+    # Dada legacy OIS defines four names in five slots. Keep AF/v2 storage intact.
+    ois=$OOT/camera-kernel/drivers/cam_sensor_module/cam_ois/cam_ois_core.c
+    sed -i 's/fw_num < MAX_FW_COUNT;fw_num++,j++/fw_num < MAX_FW_COUNT \&\& fw_name_exten[fw_num][0];fw_num++,j++/;
+            s/for (i=0; i<MAX_FW_COUNT; i++)/for (i=0; i<MAX_FW_COUNT \&\& fw_name[i]; i++)/' "$ois"
+    grep -Fq 'fw_num < MAX_FW_COUNT && fw_name_exten[fw_num][0];' "$ois"
+    grep -Fq 'i<MAX_FW_COUNT && fw_name[i];' "$ois"
+  fi
   if [[ $key == audio_core ]]; then
     # Dada uses PMIC haptics, not Haotian's third CS40L26 playback codec.
     links=$OOT/audio-kernel/asoc/msm_dailink.h
