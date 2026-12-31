@@ -164,9 +164,24 @@ jobs:
         with:
           path: ~/host-tools
           key: ${{ steps.tools.outputs.cache-primary-key }}
+      - uses: actions/cache/restore@v4
+        id: pack_tools
+        with:
+          path: ~/host-tools
+          key: pack-tools-noble-${{ runner.arch }}-${{ hashFiles('haotian/install-pack-tools.sh') }}
+      - name: Install repack tools
+        run: bash -e haotian/install-pack-tools.sh
+      - uses: actions/cache/save@v4
+        if: steps.pack_tools.outputs.cache-hit != 'true'
+        with:
+          path: ~/host-tools
+          key: ${{ steps.pack_tools.outputs.cache-primary-key }}
       - name: Configure ACK 6.18.68
         working-directory: sources/port
         run: |
+          # The partition classifier needs the unmodified GKI module selection.
+          sed -i '/^\$M gki_defconfig/a cp "$O/.config" "$O/.config.gki-defconfig-base"' tools/config_gki.sh
+          grep -Fq 'cp "$O/.config" "$O/.config.gki-defconfig-base"' tools/config_gki.sh
           sed -i 's/-e KSU -e NOMOUNT -e FGETPRIORITY/-d KSU -d NOMOUNT -d FGETPRIORITY/;s/CMDLINE_EXTEND KSU NOMOUNT FGETPRIORITY /CMDLINE_EXTEND /' tools/config_gki.sh
           if [[ '${{ inputs.early_debug }}' == true ]]; then
             sed -i '/^\$M olddefconfig/i bash "$ROOT/tools/early-debug.sh" "$C" "$O"' tools/config_gki.sh
@@ -332,6 +347,97 @@ jobs:
         with:
           name: dada-618-kit
           path: dada-618-kit.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+      - name: Fetch stock dada inputs and repack 4 images
+        id: repack
+        if: ${{ steps.vendor.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE=sources/port/out/gki/arch/arm64/boot/Image
+          test -s "$IMAGE"
+          test -s sources/port/out/gki/.config.gki-defconfig-base
+          mkdir -p out-oot-repack/symvers stock-dada out-images/packed
+          # The kit also contains stripped GKI copies. Stage only unique OOT modules.
+          python3 - <<'PY'
+          from pathlib import Path
+          from shutil import copy2
+
+          port = Path('sources/port')
+          out = port / 'out'
+          stage = Path('out-oot-repack')
+          seen = {p.name: p for p in (out / 'gki').rglob('*.ko')}
+          for root in [out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
+              for ko in sorted(root.rglob('*.ko')):
+                  if ko.name in seen:
+                      print(f'Skipping {ko}; using {seen[ko.name]}')
+                      continue
+                  copy2(ko, stage / ko.name)
+                  seen[ko.name] = ko
+          PY
+          find sources/port/src/soc sources/port/out sources/mi sources/power sources/xiaomi \
+            -type f -name Module.symvers -exec cp --parents -t out-oot-repack/symvers/ {} +
+
+          curl -fSL --retry 3 -o stock-dada.tar.gz \
+            "https://github.com/${{ github.repository }}/releases/download/stock-dada/stock-dada.tar.gz"
+          tar -xzf stock-dada.tar.gz -C stock-dada
+          find stock-dada -mindepth 2 -type f \( -name '*.img' -o -name '*.load' -o -name 'modules.blocklist' \) \
+            -exec mv -n -t stock-dada/ {} +
+          stock_image() {
+            local img
+            for img in "stock-dada/${1}_a.img" "stock-dada/${1}.img"; do
+              if [[ -s "$img" ]]; then echo "$img"; return 0; fi
+            done
+            echo "::error::Missing stock $1 image" >&2
+            return 1
+          }
+          STOCK_VB=$(stock_image vendor_boot)
+          STOCK_SD=$(stock_image system_dlkm)
+          STOCK_VD=$(stock_image vendor_dlkm)
+          # The stock release omits boot. Recreate the dada v4 header and AVB properties.
+          STOCK_BOOT=stock-dada/boot_a.img
+          mkbootimg --header_version 4 --kernel "$IMAGE" -o "$STOCK_BOOT"
+          avbtool add_hash_footer --image "$STOCK_BOOT" --partition_name boot --partition_size 100663296 \
+            --prop com.android.build.boot.os_version:15 \
+            --prop com.android.build.boot.fingerprint:Xiaomi/dada_eea/dada:15/AQ3A.250226.002/OS4.0.4.1.XOCEU:user/release-keys \
+            --prop com.android.build.boot.security_patch:2026-10-01
+
+          if [[ ! -s stock-dada/vendor_boot.modules.load ]]; then
+            unpack_bootimg --boot_img "$STOCK_VB" --out stock-dada/vb >/dev/null
+            lz4 -dc stock-dada/vb/vendor_ramdisk00 > stock-dada/ramdisk.cpio
+            cpio -i --to-stdout lib/modules/modules.load < stock-dada/ramdisk.cpio > stock-dada/vendor_boot.modules.load
+          fi
+          if [[ ! -s stock-dada/system_dlkm.modules.load ]]; then
+            fsck.erofs --extract=stock-dada/sd "$STOCK_SD"
+            cp "$(find stock-dada/sd -name modules.load -print -quit)" stock-dada/system_dlkm.modules.load
+          fi
+          if [[ ! -s stock-dada/vendor_dlkm.modules.load ]]; then
+            fsck.erofs --extract=stock-dada/vd "$STOCK_VD"
+            cp stock-dada/vd/lib/modules/modules.load stock-dada/vendor_dlkm.modules.load
+            if [[ -f stock-dada/vd/lib/modules/modules.blocklist ]]; then
+              cp stock-dada/vd/lib/modules/modules.blocklist stock-dada/
+            fi
+          fi
+          for part in vendor_boot system_dlkm vendor_dlkm; do test -s "stock-dada/$part.modules.load"; done
+          python3 haotian/gen-modules-load-dada.py \
+            --out sources/port/out/gki --oot-dir out-oot-repack --src sources/port/src/common \
+            --golden stock-dada --stock-dir stock-dada --staging out-images/staging
+          python3 haotian/pack-images-dada.py \
+            --kernel "$IMAGE" --out-gki sources/port/out/gki --oot-dir out-oot-repack \
+            --staging out-images/staging --stock-boot "$STOCK_BOOT" \
+            --stock-vendor-boot "$STOCK_VB" --out-dir out-images/packed --verify
+          cd out-images/packed
+          for part in boot vendor_boot system_dlkm vendor_dlkm; do test -s "$part.img"; done
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.vendor.outcome == 'success' && steps.repack.outcome == 'success' && hashFiles('out-images/packed/boot.img') != '' }}
+        with:
+          name: dada-618-images
+          path: |
+            out-images/packed/*.img
+            out-images/packed/SHA256SUMS
           compression-level: 0
           if-no-files-found: error
           retention-days: 5
