@@ -409,15 +409,15 @@ jobs:
           }
 
           '''
-          start = src.index('static int\nmca_quick_charge_req_adp_volt_and_cur(')
+          start = src.index('static int mca_quick_charge_req_adp_volt_and_cur(')
           end = src.index('\n}', start)
           fn = src[start:end]
           branch = '\t\tif (!info->pd_switch_to_pmic) {\n'
-          call = branch + '\t\t\tprotocol_class_set_adapter_volt_and_curr(\n\t\t\t\tinfo->proc_data.cur_protocol,\n\t\t\t\tinfo->proc_data.cur_adp_volt,\n\t\t\t\tinfo->proc_data.cur_adp_cur);'
+          call = branch + '\t\t\t(void)protocol_class_set_adapter_volt_and_curr(proc->cur_protocol,\n\t\t\t\tproc->cur_adp_volt, proc->cur_adp_cur);'
           if fn.count(call) != 1:
               raise SystemExit('Unexpected MCA adapter request')
-          new = branch + '\t\t\tint req_cur = mca_quick_charge_cap_mi_pps_cur(\n\t\t\t\tinfo, info->proc_data.cur_adp_volt,\n\t\t\t\tinfo->proc_data.cur_adp_cur);\n'
-          new += call[len(branch):].replace('info->proc_data.cur_adp_cur', 'req_cur')
+          new = branch + '\t\t\tint req_cur = mca_quick_charge_cap_mi_pps_cur(\n\t\t\t\tinfo, proc->cur_adp_volt, proc->cur_adp_cur);\n'
+          new += call[len(branch):].replace('proc->cur_adp_cur', 'req_cur')
           p.write_text(src[:start] + helper + fn.replace(call, new) + src[end:])
           PY
           bash dada.sh /k power 2>&1 | tee sources/port/out/power.log
