@@ -335,8 +335,23 @@ jobs:
           fn = fn.replace('if (prop_id >=', 'if (!name || !val || prop_id >=', 1)
           p.write_text(src[:start] + decl + fn.replace(anchor, guard + anchor) + src[end:])
           PY
-          sed -i '/^git -C "\$S" checkout -q -- \.$/a python3 "$ROOT/out/dada-flash.py" "$S/drivers/power/supply/qti_battery_charger.c"' scripts/build_soc.sh
-          grep -Fq 'dada-flash.py' scripts/build_soc.sh
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path('scripts/build_soc.sh')
+          text = p.read_text()
+          anchor = 'git -C "$S" checkout -q -- .'
+          inject = 'python3 "$ROOT/out/dada-flash.py" "$S/drivers/power/supply/qti_battery_charger.c"'
+          lines = text.splitlines(keepends=True)
+          if lines.count(anchor + '\n') != 1:
+              raise SystemExit('Expected one git checkout anchor in scripts/build_soc.sh')
+          i = lines.index(anchor + '\n') + 1
+          if lines[i:i + 1] != [inject + '\n']:
+              lines.insert(i, inject + '\n')
+              p.write_text(''.join(lines))
+          PY
+          grep -nF 'dada-flash.py' scripts/build_soc.sh
+          echo 'Starting build_soc.sh after preparing the MCA flash hook'
           bash scripts/build_soc.sh
       - uses: actions/cache/save@v4
         if: steps.soc.outputs.cache-hit != 'true' && steps.soc_build.outcome == 'success'
