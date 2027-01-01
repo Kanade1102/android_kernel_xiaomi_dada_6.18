@@ -343,9 +343,10 @@ jobs:
           anchor = 'git -C "$S" checkout -q -- .'
           inject = 'python3 "$ROOT/out/dada-flash.py" "$S/drivers/power/supply/qti_battery_charger.c"'
           lines = text.splitlines(keepends=True)
-          if lines.count(anchor + '\n') != 1:
+          hits = [idx for idx, line in enumerate(lines) if line.startswith(anchor)]
+          if len(hits) != 1:
               raise SystemExit('Expected one git checkout anchor in scripts/build_soc.sh')
-          i = lines.index(anchor + '\n') + 1
+          i = hits[0] + 1
           if lines[i:i + 1] != [inject + '\n']:
               lines.insert(i, inject + '\n')
               p.write_text(''.join(lines))
