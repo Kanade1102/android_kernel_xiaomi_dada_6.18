@@ -132,8 +132,8 @@ jobs:
           sparse-checkout: /drivers/power/supply/mca/mca_hardware_monitor/mca_pwm_fan.c
       - uses: actions/checkout@v4
         with:
-          repository: SukiSU-Nova/SukiSU-Nova
-          ref: c60f21b9e00e35e898f8d21e0612465b76b9beec
+          repository: tungtx57-pixel/WaguriSU
+          ref: 0e8598a18fab11174a72d3bcbcd86485eacdbb2e
           path: KernelSU
           fetch-depth: 0
           persist-credentials: false
