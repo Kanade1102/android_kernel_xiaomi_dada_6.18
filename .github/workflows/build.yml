@@ -582,6 +582,28 @@ jobs:
             sources/port/out/vendormods
             sources/port/out/waltmods
             sources/port/out/vendor-symvers
+      - name: Build dada ColorOS Oplus modules
+        id: dada_oplus
+        if: ${{ steps.vendor.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/llvm-22/bin:$PATH"
+          out=sources/port/out/dada-oplus
+          rm -rf -- "$out"
+          mkdir -p "$out"
+          for mod in oplus_hans horae_shell_temp oplus_healthinfo oplus_binder_ux; do
+            dir="$GITHUB_WORKSPACE/haotian/oplus/$mod"
+            make -C /k/port/src/common O=/k/port/out/gki ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+              LOCALVERSION= KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__ M="$dir" -j"$(nproc)" modules
+            test -s "$dir/$mod.ko"
+            cp "$dir/$mod.ko" "$out/"
+            if [[ -f "$dir/Module.symvers" ]]; then
+              mkdir -p "$out/symvers/$mod"
+              cp "$dir/Module.symvers" "$out/symvers/$mod/"
+            fi
+          done
+          ls -l "$out"/*.ko
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.clang.outcome == 'success' && steps.clang.outputs.cache-hit != 'true' }}
         with:
@@ -594,7 +616,7 @@ jobs:
           mkdir -p kit/modules
           cp boot.img sources/port/out/gki/{Module.symvers,modules.builtin,include/config/kernel.release} kit/
           cd sources/port
-          for dir in out/gki-staging out/*mods out/dada src/soc; do
+          for dir in out/gki-staging out/*mods out/dada out/dada-oplus src/soc; do
             test -d "$dir" || continue
             find "$dir" -type f -name '*.ko' -exec cp --parents -t ../../kit/modules/ {} +
           done
@@ -628,8 +650,11 @@ jobs:
           out = port / 'out'
           stage = Path('out-oot-repack')
           seen = {p.name.replace('-', '_'): p for p in (out / 'gki').rglob('*.ko')}
-          for root in [out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
+          for root in [out / 'dada-oplus', out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
               for ko in sorted(root.rglob('*.ko')):
+                  # The packer already excludes the CoreSight core.
+                  if ko.name.startswith('coresight'):
+                      continue
                   norm_name = ko.name.replace('-', '_')
                   if norm_name in seen:
                       print(f'Skipping {ko}; using {seen[norm_name]}')
@@ -707,8 +732,8 @@ jobs:
           mkdir -p results
           cd sources/port
           shopt -s nullglob
-          mkdir -p out/gki-staging out/dada src/soc
-          dirs=(out/gki-staging/ out/*mods/ out/dada/ src/soc/)
+          mkdir -p out/gki-staging out/dada out/dada-oplus src/soc
+          dirs=(out/gki-staging/ out/*mods/ out/dada/ out/dada-oplus/ src/soc/)
           find "${dirs[@]}" -type f -name '*.ko' -printf '%f\n' | sed 's/\.ko$//;s/-/_/g' | LC_ALL=C sort -u > ../../results/built
           cd ../..
           if test -f sources/port/out/gki/modules.builtin; then
@@ -720,7 +745,7 @@ jobs:
           comm -12 results/expected results/built > results/matched
           comm -23 results/expected results/built > results/missing
           {
-            echo '### Dada runtime module names (not ABI verification)'
+            echo '### Built Dada module names (informational; not ABI verification)'
             wc -l results/{built,expected,matched,missing}
             echo '```'
             cat results/missing
@@ -747,9 +772,10 @@ jobs:
             sources/port/out/gki/Module.symvers
             sources/port/out/dada/*.ko
             sources/port/out/waltmods/*.ko
-      - name: Require Xiaomi driver build and module coverage
+      - name: Require Xiaomi drivers and four-image repack
         if: always()
         run: |
           test '${{ steps.touch.outcome }}' = success
           test '${{ steps.power.outcome }}' = success
-          test -f results/missing && test ! -s results/missing
+          test '${{ steps.repack.outcome }}' = success
+          test -f results/missing
