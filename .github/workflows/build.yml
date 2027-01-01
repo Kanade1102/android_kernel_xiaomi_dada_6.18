@@ -6,12 +6,12 @@ on:
         description: Trace early init and retain a larger panic log in ramoops
         type: boolean
         default: false
+      only_tp:
+        description: Rebuild graphics on top of an exact vendor cache; empty = normal build
+        type: string
+        default: ''
 permissions:
   contents: read
-
-concurrency:
-  group: dada-618-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   kernel:
     runs-on: ubuntu-24.04
@@ -434,11 +434,41 @@ jobs:
             sources/port/out/compat.log
             sources/port/out/recovered.log
             sources/port/out/first-stage.log
+      - uses: actions/cache/restore@v4
+        id: vendor_cache
+        with:
+          key: dada-native-vendor-v1-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}-${{ hashFiles('.github/workflows/build.yml') }}
+          path: |
+            sources/port/out/tpmods
+            sources/port/out/tp-log
+            sources/port/out/oplusmods
+            sources/port/out/extramods
+            sources/port/out/vendormods
+            sources/port/out/waltmods
+            sources/port/out/vendor-symvers
       - name: Qualcomm techpacks and ColorOS WALT dependencies
         id: vendor
         working-directory: sources/port
+        shell: bash
+        env:
+          ONLY_TP: ${{ inputs.only_tp }}
+          VENDOR_CACHE_HIT: ${{ steps.vendor_cache.outputs.cache-hit }}
         run: |
           cd /k/port
+          case "$ONLY_TP" in
+            ''|graphics) ;;
+            *) echo '::error::only_tp must be empty or graphics'; exit 1 ;;
+          esac
+          if [[ "$VENDOR_CACHE_HIT" == 'true' ]]; then
+            test -d out/vendor-symvers
+            ls out/tpmods/*.ko out/tp-log/*.symvers >/dev/null
+            if [[ -z "$ONLY_TP" ]]; then
+              echo 'Using cached techpacks/Oplus/extra/vendor modules'
+              exit 0
+            fi
+          elif [[ "$ONLY_TP" == graphics ]]; then
+            echo 'No exact vendor cache; building all modules'
+          fi
           # Patch before build_tp.sh copies the KGSL sources into its staging tree.
           python3 - <<'PY'
           from pathlib import Path
@@ -480,10 +510,58 @@ jobs:
                   raise SystemExit(f'Conflicting GPU undervolt patch in {src}')
               run(['grep', '-Fq', 'dada GPU undervolt:', src], check=True)
           PY
-          bash scripts/build_tp.sh
-          bash scripts/build_oplus.sh
-          bash scripts/build_extra.sh
-          bash scripts/build_vendor.sh
+          if [[ "$ONLY_TP" == graphics && "$VENDOR_CACHE_HIT" == 'true' ]]; then
+            # build_tp.sh cleans both output dirs, even for a single target.
+            test -f out/tp-log/graphics.symvers
+            mv -T out/tpmods out/tpmods.bak
+            mv -T out/tp-log out/tp-log.bak
+            sed -i '/^addsym() {/a for s in "$ROOT"/out/tp-log.bak/*.symvers; do if [ -f "$s" ] && [ "${s##*/}" != graphics.symvers ]; then addsym "$s"; fi; done' scripts/build_tp.sh
+            grep -Fq 'out/tp-log.bak/' scripts/build_tp.sh
+            bash scripts/build_tp.sh graphics
+            test -f out/tp-log/graphics.symvers
+            if ! cmp -s <(LC_ALL=C sort out/tp-log.bak/graphics.symvers) <(LC_ALL=C sort out/tp-log/graphics.symvers); then
+              echo '::error::Graphics exports differ from the cache; a full vendor rebuild is required'
+              exit 1
+            fi
+            for ko in out/tpmods/*.ko; do
+              test -s "$ko"
+              test -s "out/tpmods.bak/${ko##*/}"
+            done
+            cp -f out/tpmods/*.ko out/tpmods.bak/
+            cp -f out/tp-log/* out/tp-log.bak/
+            rm -r out/tpmods out/tp-log
+            mv -T out/tpmods.bak out/tpmods
+            mv -T out/tp-log.bak out/tp-log
+            cp out/tp-log/graphics.symvers out/vendor-symvers/tp-graphics/Module.symvers
+          else
+            bash scripts/build_tp.sh
+            bash scripts/build_oplus.sh
+            bash scripts/build_extra.sh
+            bash scripts/build_vendor.sh
+            rm -rf out/vendor-symvers
+            mkdir -p out/vendor-symvers
+            for dir in out/{oplus,extra,vendor,walt,soc-late}; do
+              [[ -d "$dir" ]] || continue
+              find "$dir" -type f -name Module.symvers -exec cp --parents -t out/vendor-symvers/ {} +
+            done
+            for symvers in out/tp-log/*.symvers; do
+              dest="out/vendor-symvers/tp-$(basename "$symvers" .symvers)"
+              mkdir -p "$dest"
+              cp "$symvers" "$dest/Module.symvers"
+            done
+          fi
+      - uses: actions/cache/save@v4
+        if: inputs.only_tp == '' && steps.vendor.outcome == 'success' && steps.vendor_cache.outputs.cache-hit != 'true'
+        with:
+          key: ${{ steps.vendor_cache.outputs.cache-primary-key }}
+          path: |
+            sources/port/out/tpmods
+            sources/port/out/tp-log
+            sources/port/out/oplusmods
+            sources/port/out/extramods
+            sources/port/out/vendormods
+            sources/port/out/waltmods
+            sources/port/out/vendor-symvers
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.clang.outcome == 'success' && steps.clang.outputs.cache-hit != 'true' }}
         with:
