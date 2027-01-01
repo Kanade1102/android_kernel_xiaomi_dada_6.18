@@ -27,7 +27,8 @@ class SeedExchange(unittest.TestCase):
             rules = root / 'vendor_fix618.py'
             rules.write_bytes(b'# rules v1')
             rule_id = hashlib.sha256(rules.read_bytes()).hexdigest()
-            for i, part in enumerate(('net', 'fs', 'base', 'arch', 'devices', 'platform')):
+            parts = ('net', 'fs', 'io', 'base', 'mem', 'arch', 'devices', 'platform')
+            for i, part in enumerate(parts):
                 source = root / part
                 d = source / str(i) / 'a'
                 d.mkdir(parents=True)
@@ -48,8 +49,8 @@ class SeedExchange(unittest.TestCase):
 
             merge('complete')
             cache = root / 'complete'
-            self.assertEqual(len(list(cache.rglob('*R'))), 6)
-            self.assertEqual(len(list(cache.rglob('*M'))), 6)
+            self.assertEqual(len(list(cache.rglob('*R'))), len(parts))
+            self.assertEqual(len(list(cache.rglob('*M'))), len(parts))
             self.assertFalse(list(cache.rglob('*stats')))
             self.assertEqual((root / 'scan' / rule_id).read_text().splitlines(), [c * 64 for c in 'bcd'])
             merge('complete', error='fresh compiler cache')
@@ -71,6 +72,27 @@ class SeedExchange(unittest.TestCase):
             manifest.write_text(json.dumps(metadata))
             merge('unsafe', error='invalid member')
             self.assertFalse((root / 'outside').exists())
+
+    def test_vendor_ccache_exchange(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seeds = root / 'vseeds'
+            for s in ('0', '1', '2', '3'):
+                source = root / ('v' + s)
+                d = source / s / 'b'
+                d.mkdir(parents=True)
+                for suffix in ('M', 'R'):
+                    (d / ('abcde10' + suffix)).write_bytes(s.encode())
+                self.cli('pack-vcc', '--shard', s, '--ccache-dir', source, '--digest', 'f' * 64,
+                         '--out', seeds / ('snow-seed-vcc-' + s))
+            dest = root / 'vcache'
+            self.cli('import-vcc', '--seeds-dir', seeds, '--ccache-dir', dest, '--digest', 'f' * 64)
+            self.assertEqual(len(list(dest.rglob('*R'))), 4)
+            self.cli('import-vcc', '--seeds-dir', seeds, '--ccache-dir', root / 'bad',
+                     '--digest', '0' * 64, error='mismatch')
+            (seeds / 'snow-seed-vcc-0').rename(root / 'missing-vcc')
+            self.cli('import-vcc', '--seeds-dir', seeds, '--ccache-dir', root / 'inc',
+                     '--digest', 'f' * 64, error='missing or unexpected seed')
 
 
 if __name__ == '__main__':

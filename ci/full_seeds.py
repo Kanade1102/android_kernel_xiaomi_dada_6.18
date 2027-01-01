@@ -7,8 +7,9 @@ import shutil
 import tarfile
 from pathlib import Path
 
-PARTS = ('net', 'fs', 'base', 'arch', 'devices', 'platform')
+PARTS = ('net', 'fs', 'io', 'base', 'mem', 'arch', 'devices', 'platform')
 TREES = ('mods8750', 'mods8850')
+VENDOR_SHARDS = ('0', '1', '2', '3')
 # The first two key characters are hex. Later ccache v4 characters use base32.
 RECORD = re.compile(r'[0-9a-f]/(?:[0-9a-z]/){1,7}[0-9a-z]+[MR]')
 
@@ -35,8 +36,9 @@ def stamp(args, name, identity, data):
 
 def pack(args):
     args.out.mkdir(parents=True, exist_ok=True)
-    if args.cmd == 'pack-gki':
-        name, identity = 'gki-' + args.part, args.digest
+    if args.cmd in ('pack-gki', 'pack-vcc'):
+        name = ('gki-' + args.part) if args.cmd == 'pack-gki' else ('vcc-' + args.shard)
+        identity = args.digest
         data = args.out / 'cache.tar'
         results = 0
         with tarfile.open(data, 'w') as archive:
@@ -95,7 +97,22 @@ def merge(args):
     count = sum(import_cache(data, args.ccache_dir) for data in inputs)
     args.vendor_scan_dir.mkdir(parents=True, exist_ok=True)
     (args.vendor_scan_dir / rules).write_text(''.join(k + '\n' for k in sorted(keys)), encoding='ascii')
-    print(f'Imported {count} compiler results from six shards and {len(keys)} unchanged vendor inputs')
+    print(f'Imported {count} compiler results from {len(PARTS)} shards and {len(keys)} unchanged vendor inputs')
+
+
+def import_vcc(args):
+    names = {'vcc-' + s: (args.digest, 'cache.tar') for s in VENDOR_SHARDS}
+    require({f.name for f in args.seeds_dir.iterdir()} == {'snow-seed-' + n for n in names},
+            'missing or unexpected seed')
+    inputs = []
+    for name, (identity, filename) in names.items():
+        base = args.seeds_dir / ('snow-seed-' + name)
+        data = base / filename
+        metadata = json.loads((base / 'stamp.json').read_text())
+        require(metadata == stamp(args, name, identity, data), f'mismatch: {name}')
+        inputs.append(data)
+    count = sum(import_cache(data, args.ccache_dir) for data in inputs)
+    print(f'Imported {count} vendor compiler results from {len(VENDOR_SHARDS)} shards')
 
 
 def main():
@@ -104,19 +121,23 @@ def main():
     g = commands.add_parser('pack-gki')
     v = commands.add_parser('pack-vendor')
     m = commands.add_parser('merge')
-    for sub in (g, v, m):
+    pv = commands.add_parser('pack-vcc')
+    iv = commands.add_parser('import-vcc')
+    for sub in (g, v, m, pv, iv):
         sub.add_argument('--source-sha', required=True)
-    for sub in (g, m):
+    for sub in (g, m, pv, iv):
         sub.add_argument('--ccache-dir', required=True, type=Path)
         sub.add_argument('--digest', required=True)
-    for sub in (g, v):
+    for sub in (g, v, pv):
         sub.add_argument('--out', required=True, type=Path)
     for sub in (v, m):
         sub.add_argument('--rules', required=True, type=Path)
     g.add_argument('--part', required=True, choices=PARTS)
     v.add_argument('--tree', required=True, choices=TREES)
     v.add_argument('--index', required=True, type=Path)
-    m.add_argument('--seeds-dir', required=True, type=Path)
+    pv.add_argument('--shard', required=True, choices=VENDOR_SHARDS)
+    for sub in (m, iv):
+        sub.add_argument('--seeds-dir', required=True, type=Path)
     m.add_argument('--vendor-scan-dir', required=True, type=Path)
     args = parser.parse_args()
     require(re.fullmatch('[0-9a-f]{40}', args.source_sha), 'bad source revision')
@@ -124,6 +145,8 @@ def main():
         require(re.fullmatch('[0-9a-f]{64}', args.digest), 'bad core fingerprint')
     if args.cmd == 'merge':
         merge(args)
+    elif args.cmd == 'import-vcc':
+        import_vcc(args)
     else:
         pack(args)
 

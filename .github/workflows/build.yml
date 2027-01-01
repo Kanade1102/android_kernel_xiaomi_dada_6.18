@@ -25,7 +25,7 @@ env:
   OP13_LOGGER: '0'
   OP13_MEMCOMP: '0'
   CCACHE_DIR: ${{ github.workspace }}/.ccache
-  CCACHE_MAXSIZE: 5G
+  CCACHE_MAXSIZE: ${{ inputs.full_build && '8G' || '5G' }}
   CCACHE_COMPILERCHECK: ${{ inputs.full_build && 'content' || 'mtime' }}
 jobs:
   resolve:
@@ -55,9 +55,9 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 8
       matrix:
-        part: [net, fs, base, arch, devices, platform]
+        part: [net, fs, io, base, mem, arch, devices, platform]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,6 +143,8 @@ jobs:
     if: ${{ !cancelled() && (!inputs.full_build || (needs.resolve.result == 'success' && needs.gki_parts.result == 'success' && needs.vendor_scan.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
+    outputs:
+      vendor_digest: ${{ steps.vendor_inputs.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -454,6 +456,7 @@ jobs:
         working-directory: sources/port
         shell: bash
         env:
+          FULL_BUILD: ${{ inputs.full_build && 'true' || 'false' }}
           ONLY_TP: ${{ inputs.only_tp }}
           VENDOR_CACHE_HIT: ${{ steps.vendor_cache.outputs.cache-hit }}
           VENDOR_MATCH: ${{ steps.vendor_cache.outputs.cache-matched-key }}
@@ -506,6 +509,10 @@ jobs:
           bash scripts/build_tp.sh
           bash scripts/build_oplus.sh
           bash scripts/build_extra.sh
+          if [[ "$FULL_BUILD" == 'true' ]]; then
+            echo 'Deferring build_vendor.sh to parallel vendor_parts and vendor_pack'
+            exit 0
+          fi
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
           JOBS="$(nproc)" bash scripts/build_vendor.sh
@@ -560,6 +567,264 @@ jobs:
             fi
           done
           ls -l "$out"/*.ko
+      - name: Pack vendor compile SDK and full kernel handoff
+        if: ${{ inputs.full_build && steps.vendor.outcome == 'success' && steps.dada_oplus.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vendor-sdk" "$RUNNER_TEMP/kernel-state"
+          sdk_paths=(
+            sources/port/out/gki
+            sources/port/out/gki-staging
+            sources/port/src/soc
+            sources/port/out/soc-kconfig
+            sources/port/out/tpmods
+            sources/port/out/tp-log
+            sources/port/out/oplusmods
+            sources/port/out/oplus
+            sources/port/out/extramods
+            sources/port/out/extra
+          )
+          [[ -d .vendor-scan ]] && sdk_paths+=(.vendor-scan)
+          tar --exclude='vmlinux' --exclude='vmlinux.*' --exclude='*.o' --exclude='*.a' \
+              --exclude='*.cmd' --exclude='*.d' --exclude='*.o.d' --exclude='.tmp_*' \
+              -cf - "${sdk_paths[@]}" | zstd -1 -T0 -o "$RUNNER_TEMP/vendor-sdk/sdk.tar.zst"
+          state_paths=("${sdk_paths[@]}" sources/port/out/dada sources/port/out/dada-oplus)
+          for p in sources/port/out/soc-* sources/port/out/first-stage sources/port/out/smartpa \
+                   sources/port/out/*.log boot.img boot.img.sha256; do
+            [[ -e "$p" ]] && state_paths+=("$p")
+          done
+          mapfile -t sym_paths < <(find sources -maxdepth 5 -type f -name Module.symvers \
+            ! -path 'sources/port/out/*' ! -path 'sources/port/src/soc/*')
+          (( ${#sym_paths[@]} )) && state_paths+=("${sym_paths[@]}")
+          tar --exclude='*.o' --exclude='*.a' --exclude='*.cmd' --exclude='*.d' \
+              --exclude='*.o.d' --exclude='.tmp_*' \
+              -cf - "${state_paths[@]}" | zstd -1 -T0 -o "$RUNNER_TEMP/kernel-state/state.tar.zst"
+          ls -lh "$RUNNER_TEMP/vendor-sdk/sdk.tar.zst" "$RUNNER_TEMP/kernel-state/state.tar.zst"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ inputs.full_build && steps.vendor.outcome == 'success' && steps.dada_oplus.outcome == 'success' }}
+        with:
+          name: snow-vendor-sdk
+          path: ${{ runner.temp }}/vendor-sdk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ inputs.full_build && steps.vendor.outcome == 'success' && steps.dada_oplus.outcome == 'success' }}
+        with:
+          name: snow-kernel-state
+          path: ${{ runner.temp }}/kernel-state
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - name: Stage matched kernel and module inputs for local packaging
+        if: ${{ !inputs.full_build && inputs.include_kit && steps.vendor.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p kit/modules
+          cp boot.img sources/port/out/gki/{Module.symvers,modules.builtin,include/config/kernel.release} kit/
+          cd sources/port
+          for dir in out/gki-staging out/*mods out/dada out/dada-oplus src/soc; do
+            test -d "$dir" || continue
+            find "$dir" -type f -name '*.ko' -exec cp --parents -t ../../kit/modules/ {} +
+          done
+          cd ../../kit
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          tar -cf - . | gzip -1 > ../dada-618-kit.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.full_build && inputs.include_kit && steps.vendor.outcome == 'success' }}
+        with:
+          name: dada-618-kit
+          path: dada-618-kit.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+      - name: Fetch stock dada inputs and repack 4 images
+        id: repack
+        if: ${{ !inputs.full_build && steps.vendor.outcome == 'success' }}
+        shell: bash
+        run: bash ci/repack-dada.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.full_build && steps.vendor.outcome == 'success' && steps.repack.outcome == 'success' && hashFiles('out-images/packed/boot.img') != '' }}
+        with:
+          name: dada-618-images
+          path: |
+            out-images/packed/*.img
+            out-images/packed/SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+      - uses: actions/cache/save@v4
+        if: ${{ !inputs.full_build && (!cancelled() && steps.gki.outcome == 'success' && (steps.core.outputs.cache-hit != 'true' || steps.soc_build.outcome == 'success' || (steps.vendor.outcome == 'success' && steps.vendor_cache.outputs.cache-hit != 'true'))) }}
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.clang.outputs.cache-primary-key }}
+      - name: Compare built modules against dada runtime
+        if: ${{ !inputs.full_build && always() }}
+        run: |
+          mkdir -p results
+          cd sources/port
+          shopt -s nullglob
+          mkdir -p out/gki-staging out/dada out/dada-oplus src/soc
+          dirs=(out/gki-staging/ out/*mods/ out/dada/ out/dada-oplus/ src/soc/)
+          find "${dirs[@]}" -type f -name '*.ko' -printf '%f\n' | sed 's/\.ko$//;s/-/_/g' | LC_ALL=C sort -u > ../../results/built
+          cd ../..
+          if test -f sources/port/out/gki/modules.builtin; then
+            sed -E 's|.*/||;s/\.ko$//;s/-/_/g' sources/port/out/gki/modules.builtin >> results/built
+            LC_ALL=C sort -u -o results/built results/built
+          fi
+          export LC_ALL=C
+          sed 's/-/_/g;s/\r$//' dada.modules | sort -u > results/expected
+          comm -12 results/expected results/built > results/matched
+          comm -23 results/expected results/built > results/missing
+          {
+            echo '### Built Dada module names (informational; not ABI verification)'
+            wc -l results/{built,expected,matched,missing}
+            echo '```'
+            cat results/missing
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.full_build && always() }}
+        with:
+          name: dada-module-coverage
+          retention-days: 5
+          path: results/
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.full_build && always() }}
+        with:
+          name: dada-618-diagnostics
+          compression-level: 1
+          retention-days: 5
+          path: |
+            results/
+            sources/sources.lock
+            sources/port/out/**/*.log
+            sources/port/out/vendor-log/failed.txt
+            sources/port/out/gki/modules.builtin
+            sources/port/out/gki/arch/arm64/boot/Image
+            sources/port/out/gki/Module.symvers
+            sources/port/out/dada/*.ko
+            sources/port/out/waltmods/*.ko
+      - name: Require Xiaomi drivers and four-image repack
+        if: ${{ !inputs.full_build && always() }}
+        run: |
+          if [[ '${{ steps.xiaomi_cache.outputs.cache-hit }}' != true ]]; then
+            test '${{ steps.touch.outcome }}' = success
+            test '${{ steps.power.outcome }}' = success
+          fi
+          test '${{ steps.repack.outcome }}' = success
+          test -f results/missing
+      - name: Require Xiaomi drivers before parallel vendor build
+        if: ${{ inputs.full_build && always() }}
+        run: |
+          test '${{ steps.touch.outcome }}' = success
+          test '${{ steps.power.outcome }}' = success
+
+  vendor_parts:
+    if: ${{ inputs.full_build && !cancelled() }}
+    needs: [resolve, kernel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: ['0', '1', '2', '3']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-kernel
+        with:
+          source_ref: ${{ needs.resolve.outputs.source_sha }}
+          worker: 'true'
+          early_debug: ${{ inputs.early_debug && 'true' || 'false' }}
+      - name: Download vendor compile SDK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: snow-vendor-sdk
+          path: ${{ runner.temp }}/vendor-sdk
+      - name: Extract vendor compile SDK
+        run: tar --zstd -xf "$RUNNER_TEMP/vendor-sdk/sdk.tar.zst"
+      - name: Compile weighted op13 vendor shard into ccache
+        env:
+          VENDOR_SCAN_DIR: ${{ github.workspace }}/.vendor-scan
+        run: bash ci/vendor-part.sh "${{ matrix.shard }}" 4
+      - name: Pack vendor compiler seed
+        run: |
+          python3 "$GITHUB_WORKSPACE/ci/full_seeds.py" pack-vcc \
+            --ccache-dir "$CCACHE_DIR" --out "$RUNNER_TEMP/vcc" \
+            --shard "${{ matrix.shard }}" \
+            --source-sha "${{ needs.resolve.outputs.source_sha }}" \
+            --digest "${{ needs.kernel.outputs.vendor_digest }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: snow-seed-vcc-${{ matrix.shard }}
+          path: ${{ runner.temp }}/vcc
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  vendor_pack:
+    if: ${{ inputs.full_build && !cancelled() }}
+    needs: [resolve, kernel, vendor_parts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-kernel
+        with:
+          source_ref: ${{ needs.resolve.outputs.source_sha }}
+          early_debug: ${{ inputs.early_debug && 'true' || 'false' }}
+      - name: Download full kernel handoff
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: snow-kernel-state
+          path: ${{ runner.temp }}/kernel-state
+      - name: Extract full kernel handoff
+        run: tar --zstd -xf "$RUNNER_TEMP/kernel-state/state.tar.zst"
+      - name: Download vendor compiler seeds
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: snow-seed-vcc-*
+          path: ${{ runner.temp }}/vcc-seeds
+      - name: Import vendor compiler seeds
+        run: |
+          python3 "$GITHUB_WORKSPACE/ci/full_seeds.py" import-vcc \
+            --seeds-dir "$RUNNER_TEMP/vcc-seeds" \
+            --ccache-dir "$CCACHE_DIR" \
+            --source-sha "${{ needs.resolve.outputs.source_sha }}" \
+            --digest "${{ needs.kernel.outputs.vendor_digest }}"
+          ccache -z
+      - name: Build vendor modules with seeded ccache
+        id: vendor
+        working-directory: sources/port
+        shell: bash
+        env:
+          VENDOR_SCAN_DIR: ${{ github.workspace }}/.vendor-scan
+        run: |
+          cd /k/port
+          cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
+          sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
+          JOBS="$(nproc)" bash scripts/build_vendor.sh
+          ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -rf out/vendor-symvers
+          mkdir -p out/vendor-symvers
+          for dir in out/{oplus,extra,vendor,walt,soc-late}; do
+            [[ -d "$dir" ]] || continue
+            find "$dir" -type f -name Module.symvers -exec cp --parents -t out/vendor-symvers/ {} +
+          done
+          for symvers in out/tp-log/*.symvers; do
+            dest="out/vendor-symvers/tp-$(basename "$symvers" .symvers)"
+            mkdir -p "$dest"
+            cp "$symvers" "$dest/Module.symvers"
+          done
       - name: Stage matched kernel and module inputs for local packaging
         if: ${{ inputs.include_kit && steps.vendor.outcome == 'success' }}
         shell: bash
@@ -586,89 +851,7 @@ jobs:
         id: repack
         if: ${{ steps.vendor.outcome == 'success' }}
         shell: bash
-        run: |
-          set -euo pipefail
-          IMAGE=sources/port/out/gki/arch/arm64/boot/Image
-          test -s "$IMAGE"
-          test -s sources/port/out/gki/.config.gki-defconfig-base
-          for mod in hwid xiaomi_touch mca_common mca_smart_charge; do test -s "sources/port/out/dada/$mod.ko"; done
-          for mod in oplus_hans horae_shell_temp oplus_healthinfo oplus_binder_ux; do test -s "sources/port/out/dada-oplus/$mod.ko"; done
-          test -s sources/port/out/tpmods/msm_kgsl.ko
-          mkdir -p out-oot-repack/symvers stock-dada out-images/packed
-          # The kit also contains stripped GKI copies. Stage only unique OOT modules.
-          python3 - <<'PY'
-          from pathlib import Path
-          from shutil import copy2
-
-          port = Path('sources/port')
-          out = port / 'out'
-          stage = Path('out-oot-repack')
-          seen = {p.name.replace('-', '_'): p for p in (out / 'gki').rglob('*.ko')}
-          for root in [out / 'dada-oplus', out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
-              for ko in sorted(root.rglob('*.ko')):
-                  # The packer already excludes the CoreSight core.
-                  if ko.name.startswith('coresight'):
-                      continue
-                  norm_name = ko.name.replace('-', '_')
-                  if norm_name in seen:
-                      print(f'Skipping {ko}; using {seen[norm_name]}')
-                      continue
-                  copy2(ko, stage / ko.name)
-                  seen[norm_name] = ko
-          PY
-          find sources -type f -name Module.symvers -exec cp --parents -t out-oot-repack/symvers/ {} +
-
-          curl -fSL --retry 3 -o stock-dada.tar.gz \
-            "https://github.com/${{ github.repository }}/releases/download/stock-dada/stock-dada.tar.gz"
-          tar -xzf stock-dada.tar.gz -C stock-dada
-          find stock-dada -mindepth 2 -type f \( -name '*.img' -o -name '*.load' -o -name 'modules.blocklist' \) \
-            -exec mv -n -t stock-dada/ {} +
-          stock_image() {
-            local img
-            for img in "stock-dada/${1}_a.img" "stock-dada/${1}.img"; do
-              if [[ -s "$img" ]]; then echo "$img"; return 0; fi
-            done
-            echo "::error::Missing stock $1 image" >&2
-            return 1
-          }
-          STOCK_VB=$(stock_image vendor_boot)
-          STOCK_SD=$(stock_image system_dlkm)
-          STOCK_VD=$(stock_image vendor_dlkm)
-          # The stock release omits boot. Recreate the dada v4 header and AVB properties.
-          STOCK_BOOT=stock-dada/boot_a.img
-          mkbootimg --header_version 4 --kernel "$IMAGE" -o "$STOCK_BOOT"
-          avbtool add_hash_footer --image "$STOCK_BOOT" --partition_name boot --partition_size 100663296 \
-            --prop com.android.build.boot.os_version:15 \
-            --prop com.android.build.boot.fingerprint:Xiaomi/dada_eea/dada:15/AQ3A.250226.002/OS4.0.4.1.XOCEU:user/release-keys \
-            --prop com.android.build.boot.security_patch:2026-10-01
-
-          if [[ ! -s stock-dada/vendor_boot.modules.load ]]; then
-            unpack_bootimg --boot_img "$STOCK_VB" --out stock-dada/vb >/dev/null
-            lz4 -dc stock-dada/vb/vendor_ramdisk00 > stock-dada/ramdisk.cpio
-            cpio -i --to-stdout lib/modules/modules.load < stock-dada/ramdisk.cpio > stock-dada/vendor_boot.modules.load
-          fi
-          if [[ ! -s stock-dada/system_dlkm.modules.load ]]; then
-            fsck.erofs --extract=stock-dada/sd "$STOCK_SD"
-            cp "$(find stock-dada/sd -name modules.load -print -quit)" stock-dada/system_dlkm.modules.load
-          fi
-          if [[ ! -s stock-dada/vendor_dlkm.modules.load ]]; then
-            fsck.erofs --extract=stock-dada/vd "$STOCK_VD"
-            cp stock-dada/vd/lib/modules/modules.load stock-dada/vendor_dlkm.modules.load
-            if [[ -f stock-dada/vd/lib/modules/modules.blocklist ]]; then
-              cp stock-dada/vd/lib/modules/modules.blocklist stock-dada/
-            fi
-          fi
-          for part in vendor_boot system_dlkm vendor_dlkm; do test -s "stock-dada/$part.modules.load"; done
-          python3 haotian/gen-modules-load-dada.py \
-            --out sources/port/out/gki --oot-dir out-oot-repack --src sources/port/src/common \
-            --golden stock-dada --stock-dir stock-dada --staging out-images/staging
-          python3 haotian/pack-images-dada.py \
-            --kernel "$IMAGE" --out-gki sources/port/out/gki --oot-dir out-oot-repack \
-            --staging out-images/staging --stock-boot "$STOCK_BOOT" \
-            --stock-vendor-boot "$STOCK_VB" --out-dir out-images/packed --verify
-          cd out-images/packed
-          for part in boot vendor_boot system_dlkm vendor_dlkm; do test -s "$part.img"; done
-          sha256sum -c SHA256SUMS
+        run: bash ci/repack-dada.sh
       - uses: actions/upload-artifact@v4
         if: ${{ steps.vendor.outcome == 'success' && steps.repack.outcome == 'success' && hashFiles('out-images/packed/boot.img') != '' }}
         with:
@@ -679,11 +862,6 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 5
-      - uses: actions/cache/save@v4
-        if: ${{ !inputs.full_build && (!cancelled() && steps.gki.outcome == 'success' && (steps.core.outputs.cache-hit != 'true' || steps.soc_build.outcome == 'success' || (steps.vendor.outcome == 'success' && steps.vendor_cache.outputs.cache-hit != 'true'))) }}
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ${{ steps.clang.outputs.cache-primary-key }}
       - name: Compare built modules against dada runtime
         if: always()
         run: |
@@ -731,12 +909,8 @@ jobs:
             sources/port/out/gki/Module.symvers
             sources/port/out/dada/*.ko
             sources/port/out/waltmods/*.ko
-      - name: Require Xiaomi drivers and four-image repack
+      - name: Require four-image repack and module coverage
         if: always()
         run: |
-          if [[ '${{ steps.xiaomi_cache.outputs.cache-hit }}' != true ]]; then
-            test '${{ steps.touch.outcome }}' = success
-            test '${{ steps.power.outcome }}' = success
-          fi
           test '${{ steps.repack.outcome }}' = success
           test -f results/missing

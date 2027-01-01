@@ -4,7 +4,7 @@ set -eo pipefail
 part=${1:?gki-part: a section is required}
 start=$SECONDS
 case $part in
-  net|fs|base|arch|devices|platform) ;;
+  net|fs|io|base|mem|arch|devices|platform) ;;
   *) echo "gki-part: unknown part $part" >&2; exit 1 ;;
 esac
 source scripts/env.sh
@@ -15,14 +15,34 @@ optional() {
 }
 case $part in
   net) targets=(net/) ;;
-  fs)
-    targets=(fs/ block/ sound/)
+  fs) targets=(fs/) ;;
+  io)
+    targets=(block/ sound/)
     optional IO_URING io_uring/ ;;
   base)
-    targets=(kernel/ mm/ crypto/ drivers/virtio/ drivers/irqchip/)
+    targets=(kernel/ ipc/ virt/ drivers/virtio/ drivers/irqchip/)
     optional THERMAL drivers/thermal/
-    optional OF drivers/of/ ;;
-  arch) targets=(arch/arm64/ lib/ security/) ;;
+    optional OF drivers/of/
+    optional CPU_FREQ drivers/cpufreq/
+    optional CPU_IDLE drivers/cpuidle/
+    optional PM_OPP drivers/opp/ ;;
+  mem)
+    targets=(mm/ crypto/)
+    optional CRYPTO drivers/crypto/
+    optional MTD drivers/mtd/ ;;
+  arch)
+    targets=(arch/arm64/ lib/ security/ drivers/misc/ drivers/mfd/
+             drivers/leds/ drivers/video/ drivers/clocksource/)
+    optional GPIOLIB drivers/gpio/
+    optional PINCTRL drivers/pinctrl/
+    optional REGULATOR drivers/regulator/
+    optional SPI drivers/spi/
+    optional GENERIC_PHY drivers/phy/
+    optional NVMEM drivers/nvmem/
+    optional RTC_LIB drivers/rtc/
+    optional TEE drivers/tee/
+    optional IIO drivers/iio/
+    optional VIRT_DRIVERS drivers/virt/ ;;
   devices)
     targets=(drivers/usb/ drivers/gpu/ drivers/net/ drivers/media/ drivers/tty/
              drivers/scsi/ drivers/ufs/ drivers/iommu/)
