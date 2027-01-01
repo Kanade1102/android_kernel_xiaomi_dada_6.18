@@ -8,6 +8,10 @@ on:
         default: false
 permissions:
   contents: read
+
+concurrency:
+  group: dada-618-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   kernel:
     runs-on: ubuntu-24.04
@@ -285,7 +289,7 @@ jobs:
       - uses: actions/cache/restore@v4
         id: soc
         with:
-          key: dada-native-soc-v2-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}
+          key: dada-native-soc-v2-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}-${{ hashFiles('.github/workflows/build.yml') }}
           path: |
             sources/port/src/soc
             sources/port/out/soc-*
