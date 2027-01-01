@@ -6,8 +6,8 @@ on:
         description: Trace early init and retain a larger panic log in ramoops
         type: boolean
         default: false
-      reuse_last_cache:
-        description: 'Reuse SoC/vendor outputs from run 53103597533 only when just the repack changed'
+      include_kit:
+        description: Also upload the unstripped module kit and standalone experimental boot
         type: boolean
         default: false
       only_tp:
@@ -158,8 +158,13 @@ jobs:
           sed -i 's|git -C "$C" apply |git -C "$ROOT/.." apply --directory=port/src/common |g' port/tools/prep_common.sh
       - name: Prepare hosted runner
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
+          # Leave room for the 12 GiB swap, toolchain, object trees and cache archives.
           df -h / /mnt
+          free_kib=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')
+          if (( free_kib < 48*1024*1024 )); then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
+            df -h / /mnt
+          fi
           # WLAN repeats absolute include paths until /bin/sh hits MAX_ARG_STRLEN.
           sudo mkdir /k
           sudo mount --bind "$GITHUB_WORKSPACE/sources" /k
@@ -206,6 +211,9 @@ jobs:
             sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig"
           sed -i 's/^KNAME=.*/KNAME=-SnowKernel/' tools/config_gki.sh
           grep -Fxq 'KNAME=-SnowKernel' tools/config_gki.sh
+          # The imported build script also checks the release after modules_install.
+          sed -i 's/-palaziks[^ ]*ShiftPorts/-SnowKernel/' scripts/build_gki.sh
+          grep -Fq -- '-SnowKernel$' scripts/build_gki.sh
           sed -i 's/-e NOMOUNT -e FGETPRIORITY/-d NOMOUNT -d FGETPRIORITY -d KPM -d UBSAN_TRAP -d UBSAN_LOCAL_BOUNDS --set-val PANIC_TIMEOUT 15/;s/NOMOUNT FGETPRIORITY //' tools/config_gki.sh
           if [[ '${{ inputs.early_debug }}' == true ]]; then
             sed -i '/^\$M olddefconfig/i bash "$ROOT/tools/early-debug.sh" "$C" "$O"' tools/config_gki.sh
@@ -215,20 +223,25 @@ jobs:
         id: clang
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: dada-ccache-v2-${{ runner.arch }}-${{ github.run_id }}
+          key: dada-ccache-v2-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             dada-ccache-v2-${{ runner.arch }}-
             dada-full-${{ runner.arch }}-
-      - name: Compute native core/SoC cache fingerprint
+      - name: Compute native core cache fingerprint
         id: core_inputs
         shell: bash
         run: |
           {
-            git -C sources rev-parse HEAD
+            # A vendor-only source commit must not throw away the GKI build.
+            git -C sources rev-parse HEAD:port/src/common HEAD:port/src/hmbird HEAD:port/ref_8550 \
+              HEAD:port/tools HEAD:port/perf HEAD:port/scripts/env.sh HEAD:port/scripts/build_gki.sh
             git -C KernelSU rev-parse HEAD
+            git -C sources diff --no-ext-diff HEAD -- port/src/common | sha256sum
+            sha256sum sources/port/src/common/include/trace/hooks/lz4_decompress.h sources/port/tools/prep_common.sh
             printf 'OP13_PERF=%s OP13_LOGGER=%s OP13_MEMCOMP=%s early_debug=%s\n' \
               "$OP13_PERF" "$OP13_LOGGER" "$OP13_MEMCOMP" '${{ inputs.early_debug }}'
-            sha256sum sources/sources.lock sources/port/tools/config_gki.sh host.sh early-debug.sh
+            sha256sum sources/port/tools/config_gki.sh host.sh
+            if [[ '${{ inputs.early_debug }}' == true ]]; then sha256sum early-debug.sh; fi
             /usr/lib/llvm-22/bin/clang --version
             rustc -Vv
           } | sha256sum | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
@@ -263,6 +276,7 @@ jobs:
           grep -Fx CONFIG_KSU=y out/gki/.config
           grep -w kernelsu_init out/gki/System.map
           grep -Fx 'CONFIG_LOCALVERSION="-SnowKernel"' out/gki/.config
+          grep -Ex '6\.18\.[0-9]+-SnowKernel' out/gki/include/config/kernel.release
           if grep -E '^CONFIG_(NOMOUNT|FGETPRIORITY|KPM|UBSAN_TRAP|UBSAN_LOCAL_BOUNDS)=y' out/gki/.config; then exit 1; fi
       - uses: actions/cache/save@v4
         if: steps.core.outputs.cache-hit != 'true' && steps.gki.outcome == 'success'
@@ -272,11 +286,13 @@ jobs:
             sources/port/out/gki
             sources/port/out/gki-staging
       - name: Pack unsigned dada boot v4 (experimental)
+        if: inputs.include_kit
         run: |
           python3 pack_boot.py sources/port/out/gki/arch/arm64/boot/Image boot.img
           sha256sum boot.img > boot.img.sha256
           echo 'Unsigned experimental boot.img only. No vendor modules or boot validation.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: inputs.include_kit
         with:
           name: dada-boot-unsigned-experimental${{ inputs.early_debug && '-debug' || '' }}
           retention-days: 5
@@ -297,9 +313,12 @@ jobs:
         shell: bash
         run: |
           {
-            git -C sources rev-parse HEAD
+            git -C sources rev-parse HEAD:port
+            git -C sources diff --no-ext-diff HEAD -- port/src/common port/src/soc | sha256sum
+            sha256sum sources/port/src/common/include/trace/hooks/lz4_decompress.h sources/port/scripts/build_soc.sh
+            /usr/lib/llvm-22/bin/clang --version
             cat sources/port/out/gki/include/config/kernel.release
-            sha256sum sources/port/out/gki/Module.symvers sources/sources.lock power.sh haotian/patch-dada-flash.py
+            sha256sum sources/port/out/gki/Module.symvers haotian/patch-dada-flash.py
             grep -vE '^CONFIG_(CMDLINE|PANIC_TIMEOUT|PSTORE_DEFAULT_KMSG_BYTES)=' sources/port/out/gki/.config
           } | sha256sum | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
@@ -343,12 +362,8 @@ jobs:
           path: |
             sources/port/src/soc
             sources/port/out/soc-*
-      - name: Xiaomi HWID, fingerprint, WLAN GPIO and touch
-        id: touch
-        shell: bash
-        run: bash dada.sh /k 2>&1 | tee sources/port/out/xiaomi.log
-      - name: Xiaomi charging, thermal and GPIO
-        id: power
+      - name: Prepare Xiaomi charging and module cache inputs
+        id: xiaomi_inputs
         shell: bash
         run: |
           python3 - <<'PY'
@@ -402,7 +417,41 @@ jobs:
           new += call[len(branch):].replace('proc->cur_adp_cur', 'req_cur')
           p.write_text(src[:start] + helper + fn.replace(call, new) + src[end:])
           PY
-          bash dada.sh /k power 2>&1 | tee sources/port/out/power.log
+          {
+            git -C sources rev-parse HEAD:mi HEAD:xiaomi
+            for repo in power fan micode yupei recovered audio codecs; do
+              git -C "sources/$repo" rev-parse HEAD
+            done
+            sha256sum sources/power/drivers/power/supply/mca/mca_strategy/strategy_charger/mca_strategy_quickchg.c
+            sha256sum dada.sh power.sh extras.sh compat.sh dada-recovered.sh first-stage.sh prototypes.sh dada_icmp.h
+          } | sha256sum | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: xiaomi_cache
+        with:
+          key: dada-xiaomi-v1-${{ runner.arch }}-${{ steps.soc_inputs.outputs.digest }}-${{ steps.xiaomi_inputs.outputs.digest }}
+          # Repack needs the matching providers as well as the modules.
+          path: |
+            sources/port/out/dada
+            sources/port/out/first-stage/Module.symvers
+            sources/port/out/smartpa/Module.symvers
+            sources/mi/**/Module.symvers
+            sources/xiaomi/**/Module.symvers
+            sources/power/**/Module.symvers
+            sources/micode/**/Module.symvers
+            sources/yupei/**/Module.symvers
+            sources/recovered/**/Module.symvers
+            sources/audio/**/Module.symvers
+            sources/codecs/**/Module.symvers
+      - name: Xiaomi HWID, fingerprint, WLAN GPIO and touch
+        id: touch
+        if: steps.xiaomi_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash dada.sh /k 2>&1 | tee sources/port/out/xiaomi.log
+      - name: Xiaomi charging, thermal and GPIO
+        id: power
+        if: steps.touch.outcome == 'success'
+        shell: bash
+        run: bash dada.sh /k power 2>&1 | tee sources/port/out/power.log
       - name: Dada CS35L43, MiTEE and Xiaomi diagnostics
         if: ${{ !cancelled() && steps.touch.outcome == 'success' }}
         shell: bash
@@ -438,12 +487,16 @@ jobs:
         run: |
           {
             printf '%s\n' '${{ steps.soc_inputs.outputs.digest }}'
-            sha256sum sources/port/src/soc/Module.symvers sources/port/src/soc/gen/autoconf_vendor.h haotian/patch-gpu-uv.py
+            sha256sum sources/port/src/soc/Module.symvers sources/port/src/soc/gen/autoconf_vendor.h
+            sha256sum ci/fast_vendor_fix.py
           } | sha256sum | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: vendor_cache
         with:
-          key: dada-native-vendor-v2-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}
+          # A prefix match differs only in the KGSL patch. Never reuse a different ABI.
+          key: dada-native-vendor-v3-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-${{ hashFiles('haotian/patch-gpu-uv.py') }}
+          restore-keys: |
+            dada-native-vendor-v3-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-
           path: |
             sources/port/out/tpmods
             sources/port/out/tp-log
@@ -452,6 +505,13 @@ jobs:
             sources/port/out/vendormods
             sources/port/out/waltmods
             sources/port/out/vendor-symvers
+      - uses: actions/cache@v4
+        if: steps.vendor_cache.outputs.cache-matched-key == ''
+        with:
+          path: .vendor-scan
+          key: dada-scan-v1-${{ hashFiles('ci/fast_vendor_fix.py', 'sources/port/scripts/vendor_fix618.py') }}-${{ steps.vendor_inputs.outputs.digest }}
+          restore-keys: |
+            dada-scan-v1-${{ hashFiles('ci/fast_vendor_fix.py', 'sources/port/scripts/vendor_fix618.py') }}-
       - name: Qualcomm techpacks and ColorOS WALT dependencies
         id: vendor
         working-directory: sources/port
@@ -459,16 +519,19 @@ jobs:
         env:
           ONLY_TP: ${{ inputs.only_tp }}
           VENDOR_CACHE_HIT: ${{ steps.vendor_cache.outputs.cache-hit }}
+          VENDOR_MATCH: ${{ steps.vendor_cache.outputs.cache-matched-key }}
+          VENDOR_SCAN_DIR: ${{ github.workspace }}/.vendor-scan
         run: |
           cd /k/port
           case "$ONLY_TP" in
             ''|graphics) ;;
             *) echo '::error::only_tp must be empty or graphics'; exit 1 ;;
           esac
-          if [[ "$VENDOR_CACHE_HIT" == 'true' ]]; then
+          if [[ -n "$VENDOR_MATCH" ]]; then
+            test -s out/tpmods/msm_kgsl.ko
             test -d out/vendor-symvers
             ls out/tpmods/*.ko out/tp-log/*.symvers >/dev/null
-            if [[ -z "$ONLY_TP" ]]; then
+            if [[ "$VENDOR_CACHE_HIT" == 'true' && -z "$ONLY_TP" ]]; then
               echo 'Using cached techpacks/Oplus/extra/vendor modules'
               exit 0
             fi
@@ -477,48 +540,51 @@ jobs:
           fi
           # Patch before build_tp.sh copies the KGSL sources into its staging tree.
           python3 "$GITHUB_WORKSPACE/haotian/patch-gpu-uv.py"
-          if [[ "$ONLY_TP" == graphics && "$VENDOR_CACHE_HIT" == 'true' ]]; then
+          if [[ -n "$VENDOR_MATCH" ]]; then
+            echo 'Rebuilding graphics against the matched vendor ABI'
             # build_tp.sh cleans both output dirs, even for a single target.
             test -f out/tp-log/graphics.symvers
             mv -T out/tpmods out/tpmods.bak
             mv -T out/tp-log out/tp-log.bak
-            sed -i '/^addsym() {/a for s in "$ROOT"/out/tp-log.bak/*.symvers; do if [ -f "$s" ] && [ "${s##*/}" != graphics.symvers ]; then addsym "$s"; fi; done' scripts/build_tp.sh
-            grep -Fq 'out/tp-log.bak/' scripts/build_tp.sh
-            bash scripts/build_tp.sh graphics
+            sed '/^addsym() {/a for s in "$ROOT"/out/tp-log.bak/*.symvers; do if [ -f "$s" ] && [ "${s##*/}" != graphics.symvers ]; then addsym "$s"; fi; done' scripts/build_tp.sh > scripts/build_graphics.sh
+            grep -Fq 'out/tp-log.bak/' scripts/build_graphics.sh
+            bash scripts/build_graphics.sh graphics
             test -f out/tp-log/graphics.symvers
-            if ! cmp -s <(LC_ALL=C sort out/tp-log.bak/graphics.symvers) <(LC_ALL=C sort out/tp-log/graphics.symvers); then
-              echo '::error::Graphics exports differ from the cache; a full vendor rebuild is required'
-              exit 1
+            test -s out/tpmods/msm_kgsl.ko
+            graphics=(out/tpmods/*.ko)
+            LC_ALL=C sort out/tp-log.bak/graphics.symvers > out/graphics.old
+            LC_ALL=C sort out/tp-log/graphics.symvers > out/graphics.new
+            if [[ ${#graphics[@]} == 1 ]] && cmp -s out/graphics.old out/graphics.new; then
+              cp -f out/tpmods/msm_kgsl.ko out/tpmods.bak/
+              cp -f out/tp-log/* out/tp-log.bak/
+              rm -r out/tpmods out/tp-log
+              mv -T out/tpmods.bak out/tpmods
+              mv -T out/tp-log.bak out/tp-log
+              cp out/tp-log/graphics.symvers out/vendor-symvers/tp-graphics/Module.symvers
+              exit 0
             fi
-            for ko in out/tpmods/*.ko; do
-              test -s "$ko"
-              test -s "out/tpmods.bak/${ko##*/}"
-            done
-            cp -f out/tpmods/*.ko out/tpmods.bak/
-            cp -f out/tp-log/* out/tp-log.bak/
-            rm -r out/tpmods out/tp-log
-            mv -T out/tpmods.bak out/tpmods
-            mv -T out/tp-log.bak out/tp-log
-            cp out/tp-log/graphics.symvers out/vendor-symvers/tp-graphics/Module.symvers
-          else
-            bash scripts/build_tp.sh
-            bash scripts/build_oplus.sh
-            bash scripts/build_extra.sh
-            bash scripts/build_vendor.sh
-            rm -rf out/vendor-symvers
-            mkdir -p out/vendor-symvers
-            for dir in out/{oplus,extra,vendor,walt,soc-late}; do
-              [[ -d "$dir" ]] || continue
-              find "$dir" -type f -name Module.symvers -exec cp --parents -t out/vendor-symvers/ {} +
-            done
-            for symvers in out/tp-log/*.symvers; do
-              dest="out/vendor-symvers/tp-$(basename "$symvers" .symvers)"
-              mkdir -p "$dest"
-              cp "$symvers" "$dest/Module.symvers"
-            done
+            echo 'Graphics exports changed; rebuilding all consumers'
+            rm -rf out/{tp-log.bak,tpmods.bak,tp-log,tpmods,oplusmods,extramods,vendormods,waltmods,vendor-symvers}
           fi
+          bash scripts/build_tp.sh
+          bash scripts/build_oplus.sh
+          bash scripts/build_extra.sh
+          cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
+          sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
+          JOBS="$(nproc)" bash scripts/build_vendor.sh
+          rm -rf out/vendor-symvers
+          mkdir -p out/vendor-symvers
+          for dir in out/{oplus,extra,vendor,walt,soc-late}; do
+            [[ -d "$dir" ]] || continue
+            find "$dir" -type f -name Module.symvers -exec cp --parents -t out/vendor-symvers/ {} +
+          done
+          for symvers in out/tp-log/*.symvers; do
+            dest="out/vendor-symvers/tp-$(basename "$symvers" .symvers)"
+            mkdir -p "$dest"
+            cp "$symvers" "$dest/Module.symvers"
+          done
       - uses: actions/cache/save@v4
-        if: inputs.only_tp == '' && steps.vendor.outcome == 'success' && steps.vendor_cache.outputs.cache-hit != 'true'
+        if: steps.vendor.outcome == 'success' && steps.vendor_cache.outputs.cache-hit != 'true'
         with:
           key: ${{ steps.vendor_cache.outputs.cache-primary-key }}
           path: |
@@ -529,9 +595,14 @@ jobs:
             sources/port/out/vendormods
             sources/port/out/waltmods
             sources/port/out/vendor-symvers
+      - uses: actions/cache@v4
+        id: oplus_cache
+        with:
+          path: sources/port/out/dada-oplus
+          key: dada-oplus-v1-${{ runner.arch }}-${{ steps.core_inputs.outputs.digest }}-${{ hashFiles('haotian/oplus/**') }}
       - name: Build dada ColorOS Oplus modules
         id: dada_oplus
-        if: ${{ steps.vendor.outcome == 'success' }}
+        if: steps.oplus_cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -551,13 +622,8 @@ jobs:
             fi
           done
           ls -l "$out"/*.ko
-      - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && steps.vendor.outcome == 'success' && (steps.core.outputs.cache-hit != 'true' || steps.soc.outputs.cache-hit != 'true' || steps.vendor_cache.outputs.cache-hit != 'true') }}
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ${{ steps.clang.outputs.cache-primary-key }}
       - name: Stage matched kernel and module inputs for local packaging
-        if: ${{ steps.vendor.outcome == 'success' }}
+        if: ${{ inputs.include_kit && steps.vendor.outcome == 'success' }}
         shell: bash
         run: |
           mkdir -p kit/modules
@@ -569,9 +635,9 @@ jobs:
           done
           cd ../../kit
           find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
-          tar -czf ../dada-618-kit.tar.gz .
+          tar -cf - . | gzip -1 > ../dada-618-kit.tar.gz
       - uses: actions/upload-artifact@v4
-        if: ${{ steps.vendor.outcome == 'success' }}
+        if: ${{ inputs.include_kit && steps.vendor.outcome == 'success' }}
         with:
           name: dada-618-kit
           path: dada-618-kit.tar.gz
@@ -587,6 +653,9 @@ jobs:
           IMAGE=sources/port/out/gki/arch/arm64/boot/Image
           test -s "$IMAGE"
           test -s sources/port/out/gki/.config.gki-defconfig-base
+          for mod in hwid xiaomi_touch mca_common mca_smart_charge; do test -s "sources/port/out/dada/$mod.ko"; done
+          for mod in oplus_hans horae_shell_temp oplus_healthinfo oplus_binder_ux; do test -s "sources/port/out/dada-oplus/$mod.ko"; done
+          test -s sources/port/out/tpmods/msm_kgsl.ko
           mkdir -p out-oot-repack/symvers stock-dada out-images/packed
           # The kit also contains stripped GKI copies. Stage only unique OOT modules.
           python3 - <<'PY'
@@ -672,6 +741,11 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 5
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.gki.outcome == 'success' && (steps.core.outputs.cache-hit != 'true' || steps.soc_build.outcome == 'success' || (steps.vendor.outcome == 'success' && steps.vendor_cache.outputs.cache-hit != 'true')) }}
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.clang.outputs.cache-primary-key }}
       - name: Compare built modules against dada runtime
         if: always()
         run: |
@@ -707,6 +781,7 @@ jobs:
         if: always()
         with:
           name: dada-618-diagnostics
+          compression-level: 1
           retention-days: 5
           path: |
             results/
@@ -721,7 +796,9 @@ jobs:
       - name: Require Xiaomi drivers and four-image repack
         if: always()
         run: |
-          test '${{ steps.touch.outcome }}' = success
-          test '${{ steps.power.outcome }}' = success
+          if [[ '${{ steps.xiaomi_cache.outputs.cache-hit }}' != true ]]; then
+            test '${{ steps.touch.outcome }}' = success
+            test '${{ steps.power.outcome }}' = success
+          fi
           test '${{ steps.repack.outcome }}' = success
           test -f results/missing
