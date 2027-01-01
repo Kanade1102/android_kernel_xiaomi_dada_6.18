@@ -662,8 +662,7 @@ jobs:
                   copy2(ko, stage / ko.name)
                   seen[norm_name] = ko
           PY
-          find sources/port/src/soc sources/port/out sources/mi sources/power sources/xiaomi \
-            -type f -name Module.symvers -exec cp --parents -t out-oot-repack/symvers/ {} +
+          find sources -type f -name Module.symvers -exec cp --parents -t out-oot-repack/symvers/ {} +
 
           curl -fSL --retry 3 -o stock-dada.tar.gz \
             "https://github.com/${{ github.repository }}/releases/download/stock-dada/stock-dada.tar.gz"
