@@ -1,0 +1,238 @@
+name: Prepare SnowKernel
+description: Prepare pinned sources, toolchain and configuration for Kbuild
+inputs:
+  source_ref:
+    description: Kernel source revision
+    default: kernel-source
+  worker:
+    description: Skip packaging and device-only dependencies
+    default: 'false'
+  early_debug:
+    description: Enable early boot debugging
+    default: 'false'
+outputs:
+  digest:
+    description: Configured core input fingerprint
+    value: ${{ steps.core_inputs.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.source_ref }}
+        path: sources
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: xiaomi-dada/android_kernel_xiaomi_sm8750
+        ref: ade50dd9b8c199a4ea1c5f11daaa92c56e06f065
+        path: sources/power
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /drivers/power/supply/mca/
+          /drivers/clk/qcom/*-tuna.c
+          /drivers/clk/qcom/*-kera.c
+          /drivers/interconnect/qcom/tuna.c
+          /drivers/interconnect/qcom/kera.c
+          /drivers/pinctrl/qcom/pinctrl-tuna.c
+          /drivers/pinctrl/qcom/pinctrl-kera.c
+          /drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-niobe.[ch]
+          /include/dt-bindings/clock/*-tuna.h
+          /include/dt-bindings/clock/qcom,tcsrcc-sun.h
+          /include/dt-bindings/clock/*-kera.h
+          /include/dt-bindings/interconnect/qcom,tuna.h
+          /include/dt-bindings/interconnect/qcom,kera.h
+          /drivers/gpio/gpio-mi-t1.c
+          /drivers/misc/hl7603.c
+          /drivers/misc/mitee/
+          /drivers/thermal/mi_thermal_interface.c
+          /include/linux/usb/usbpd.h
+    - uses: actions/checkout@v4
+      if: inputs.worker != 'true'
+      with:
+        repository: xiaomi-dada/android_kernel_xiaomi_sm8750-modules
+        ref: b4e78a867ebdd3a4d340fab4446a87bf99f65a1f
+        path: sources/audio
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /qcom/opensource/audio-kernel/asoc/codecs/cs35l43/
+          /qcom/opensource/audio-kernel/include/asoc/cs35l43.h
+    - uses: actions/checkout@v4
+      if: inputs.worker != 'true'
+      with:
+        repository: MiCode/Xiaomi_Kernel_OpenSource
+        ref: afb5a488a44e7e980b2ef7b4c145703cfcb7aac5
+        path: sources/micode
+        persist-credentials: false
+        sparse-checkout: |
+          drivers/xiaomi
+          include/mi_ubt
+    - uses: actions/checkout@v4
+      with:
+        repository: MiCode/Xiaomi_Kernel_OpenSource
+        ref: 370782f6fadd2e9cd25d23dc96a325bcb98470a7
+        path: sources/yupei
+        persist-credentials: false
+        sparse-checkout: |
+          drivers/staging/miev
+          drivers/rsmc
+          drivers/xiaomi/lz4asm
+          include/miev
+    - uses: actions/checkout@v4
+      with:
+        repository: MiCode/vendor_qcom_opensource_audio-kernel
+        ref: 989e737074a8bd415426e9a3327b8b99dce287e5
+        path: sources/codecs
+        persist-credentials: false
+        sparse-checkout: |
+          asoc/codecs/fs19xx
+          asoc/codecs/sia91xx
+    - uses: actions/checkout@v4
+      if: inputs.worker != 'true'
+      with:
+        repository: klarnet2009/dada-closed-modules
+        ref: 3c6328d3485aa7a630fe39af99f5a7d3e6e4f58e
+        path: sources/recovered
+        persist-credentials: false
+        sparse-checkout: |
+          ported/bootinfo
+          ported/plat_common
+          reconstructed/millet_oem_cgroup
+          ported/xm_power
+          ported/dynamic_readahead
+          ported/millet_core
+          ported/millet_pkg
+          ported/millet_hs
+          ported/millet_sig
+          ported/rss_monitor
+          ported/miicmpfilter
+          ported/mi_wmark
+          ported/perf_actuator
+          reconstructed/scene_swappiness
+          reconstructed/cameralog
+    - uses: actions/checkout@v4
+      with:
+        repository: Sponmer/android_kernel_xiaomi_sm8750
+        ref: e8f3a50d336ec199dceb7985bef545e1dd547a08
+        path: sources/fan
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: /drivers/power/supply/mca/mca_hardware_monitor/mca_pwm_fan.c
+    - uses: actions/checkout@v4
+      with:
+        repository: tungtx57-pixel/WaguriSU
+        ref: 0e8598a18fab11174a72d3bcbcd86485eacdbb2e
+        path: KernelSU
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Prepare Xiaomi EROFS partial decompression hook
+      shell: bash
+      run: bash compat.sh sources prepare
+    - name: Prepare Xiaomi power and thermal interfaces
+      shell: bash
+      run: bash power.sh
+    - name: Verify local source tree
+      working-directory: sources
+      shell: bash
+      run: |
+        test -s sources.lock
+        test -s port/src/pins.lock
+        test -f port/src/common/Makefile
+        test -f port/src/soc/Makefile
+        # SoC is a subtree, not a Git checkout. Keep generated paths relative to it.
+        helper=port/ref_8550/kernel-6.18/k618_soc_kbuild.py
+        sed -i 's|{soc}/.git/info/exclude|{soc}/.gitignore|' "$helper"
+        grep -Fq 'ex = f"{soc}/.gitignore"' "$helper"
+        test -d devicetree/qcom
+        git rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
+        # HMBird patches are relative to ACK, now a subdirectory of the source repo.
+        sed -i 's|git -C "$C" apply |git -C "$ROOT/.." apply --directory=port/src/common |g' port/tools/prep_common.sh
+    - name: Prepare hosted runner
+      shell: bash
+      run: |
+        # Leave room for the 12 GiB swap, toolchain, object trees and cache archives.
+        df -h / /mnt
+        free_kib=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')
+        if (( free_kib < 48*1024*1024 )); then
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
+          df -h / /mnt
+        fi
+        # WLAN repeats absolute include paths until /bin/sh hits MAX_ARG_STRLEN.
+        sudo mkdir /k
+        sudo mount --bind "$GITHUB_WORKSPACE/sources" /k
+        sudo fallocate -l 12G /mnt/dada.swap
+        sudo chmod 600 /mnt/dada.swap
+        sudo mkswap /mnt/dada.swap
+        sudo swapon /mnt/dada.swap
+    - uses: actions/cache/restore@v4
+      id: tools
+      with:
+        path: ~/host-tools
+        key: host-noble-${{ runner.arch }}-${{ hashFiles('host.sh') }}
+    - name: Install toolchain
+      shell: bash
+      run: bash -e host.sh
+    - uses: actions/cache/save@v4
+      if: steps.tools.outputs.cache-hit != 'true'
+      with:
+        path: ~/host-tools
+        key: ${{ steps.tools.outputs.cache-primary-key }}
+    - uses: actions/cache/restore@v4
+      if: inputs.worker != 'true'
+      id: pack_tools
+      with:
+        path: ~/host-tools
+        key: pack-tools-noble-${{ runner.arch }}-${{ hashFiles('haotian/install-pack-tools.sh') }}
+    - name: Install repack tools
+      if: inputs.worker != 'true'
+      shell: bash
+      run: bash -e haotian/install-pack-tools.sh
+    - uses: actions/cache/save@v4
+      if: inputs.worker != 'true' && steps.pack_tools.outputs.cache-hit != 'true'
+      with:
+        path: ~/host-tools
+        key: ${{ steps.pack_tools.outputs.cache-primary-key }}
+    - name: Configure ACK 6.18.68
+      working-directory: sources/port
+      shell: bash
+      run: |
+        # The partition classifier needs the unmodified GKI module selection.
+        sed -i '/^\$M gki_defconfig/a cp "$O/.config" "$O/.config.gki-defconfig-base"' tools/config_gki.sh
+        grep -Fq 'cp "$O/.config" "$O/.config.gki-defconfig-base"' tools/config_gki.sh
+        drivers=src/common/drivers
+        test -f "$GITHUB_WORKSPACE/KernelSU/kernel/Kconfig"
+        ln -sfnT "$GITHUB_WORKSPACE/KernelSU/kernel" "$drivers/kernelsu"
+        grep -Fxq 'obj-$(CONFIG_KSU) += kernelsu/' "$drivers/Makefile" || \
+          printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$drivers/Makefile"
+        grep -Fxq 'source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig" || \
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig"
+        sed -i 's/^KNAME=.*/KNAME=-SnowKernel/' tools/config_gki.sh
+        grep -Fxq 'KNAME=-SnowKernel' tools/config_gki.sh
+        # The imported build script also checks the release after modules_install.
+        sed -i 's/-palaziks[^ ]*ShiftPorts/-SnowKernel/' scripts/build_gki.sh
+        grep -Fq -- '-SnowKernel$' scripts/build_gki.sh
+        sed -i 's/-e NOMOUNT -e FGETPRIORITY/-d NOMOUNT -d FGETPRIORITY -d KPM -d UBSAN_TRAP -d UBSAN_LOCAL_BOUNDS --set-val PANIC_TIMEOUT 15/;s/NOMOUNT FGETPRIORITY //' tools/config_gki.sh
+        if [[ '${{ inputs.early_debug }}' == true ]]; then
+          sed -i '/^\$M olddefconfig/i bash "$ROOT/tools/early-debug.sh" "$C" "$O"' tools/config_gki.sh
+          cp ../../early-debug.sh tools/
+        fi
+    - name: Compute native core cache fingerprint
+      id: core_inputs
+      shell: bash
+      run: |
+        {
+          # A vendor-only source commit must not throw away the GKI build.
+          git -C sources rev-parse HEAD:port/src/common HEAD:port/src/hmbird HEAD:port/ref_8550 \
+            HEAD:port/tools HEAD:port/perf HEAD:port/scripts/env.sh HEAD:port/scripts/build_gki.sh
+          git -C KernelSU rev-parse HEAD
+          git -C sources diff --no-ext-diff HEAD -- port/src/common | sha256sum
+          sha256sum sources/port/src/common/include/trace/hooks/lz4_decompress.h sources/port/tools/prep_common.sh
+          printf 'OP13_PERF=%s OP13_LOGGER=%s OP13_MEMCOMP=%s early_debug=%s\n' \
+            "$OP13_PERF" "$OP13_LOGGER" "$OP13_MEMCOMP" '${{ inputs.early_debug }}'
+          sha256sum sources/port/tools/config_gki.sh host.sh
+          if [[ '${{ inputs.early_debug }}' == true ]]; then sha256sum early-debug.sh; fi
+          /usr/lib/llvm-22/bin/clang --version
+          rustc -Vv
+        } | sha256sum | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
