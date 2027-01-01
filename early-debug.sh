@@ -2,7 +2,7 @@
 set -eu
 config=$2/.config
 cmdline=$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$config")
-flags='earlycon ignore_loglevel initcall_debug panic=15 printk.always_kmsg_dump=1 softlockup_panic=1 hung_task_panic=1 ramoops.dump_oops=1'
+flags='earlycon ignore_loglevel initcall_debug panic=15 printk.always_kmsg_dump=1 softlockup_panic=1 hung_task_panic=1 ramoops.dump_oops=1 ramoops.mem_type=1'
 case "$cmdline" in
     *"$flags") ;;
     *bootconfig*) cmdline="$cmdline $flags" ;;
