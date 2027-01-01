@@ -215,11 +215,10 @@ jobs:
         id: clang
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: dada-full-${{ runner.arch }}-${{ hashFiles('sources/sources.lock', 'sources/port/tools/config_gki.sh', 'host.sh', 'power.sh', 'extras.sh', 'dada.sh', 'compat.sh') }}
+          key: dada-ccache-v2-${{ runner.arch }}-${{ github.run_id }}
           restore-keys: |
+            dada-ccache-v2-${{ runner.arch }}-
             dada-full-${{ runner.arch }}-
-            dada-drivers-${{ runner.arch }}-
-            dada-llvm22-${{ runner.arch }}-
       - name: Compute native core/SoC cache fingerprint
         id: core_inputs
         shell: bash
@@ -293,10 +292,20 @@ jobs:
             .config
             System.map
           retention-days: 5
+      - name: Compute SoC cache fingerprint
+        id: soc_inputs
+        shell: bash
+        run: |
+          {
+            git -C sources rev-parse HEAD
+            cat sources/port/out/gki/include/config/kernel.release
+            sha256sum sources/port/out/gki/Module.symvers sources/sources.lock power.sh haotian/patch-dada-flash.py
+            grep -vE '^CONFIG_(CMDLINE|PANIC_TIMEOUT|PSTORE_DEFAULT_KMSG_BYTES)=' sources/port/out/gki/.config
+          } | sha256sum | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: soc
         with:
-          key: dada-native-soc-v2-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}-${{ inputs.reuse_last_cache && 'b6614ee0ba16635618d6b486026236ab7605d6a2691d7ba03b5ae4c6142401d4' || hashFiles('.github/workflows/build.yml') }}
+          key: dada-native-soc-v3-${{ runner.arch }}-${{ steps.soc_inputs.outputs.digest }}
           path: |
             sources/port/src/soc
             sources/port/out/soc-*
@@ -307,41 +316,7 @@ jobs:
         run: |
           cd /k/port
           # The SoC build resets tracked sources before applying compatibility edits.
-          cat > out/dada-flash.py <<'PY'
-          from pathlib import Path
-          import sys
-
-          p = Path(sys.argv[1])
-          src = p.read_text()
-          if 'MCA_BATTERY_RESISTANCE_UOHM' in src:
-              sys.exit(0)
-          start = src.index('int qti_battery_charger_get_prop(const char *name,')
-          end = src.index('EXPORT_SYMBOL(qti_battery_charger_get_prop);', start)
-          fn = src[start:end]
-          anchor = '\tbcdev = power_supply_get_drvdata(psy);'
-          if fn.count(anchor) != 1:
-              raise SystemExit('Unexpected QTI battery getter')
-          decl = '''#define MCA_BATTERY_RESISTANCE_UOHM 100000
-          static const struct power_supply_desc batt_psy_desc;
-
-          '''
-          guard = '''\t/* MCA owns battery; its drvdata is not a battery_chg_dev. */
-          \tif (prop_id == BATTERY_RESISTANCE && !strcmp(name, "battery") &&
-          \t    psy->desc != &batt_psy_desc) {
-          \t\trc = -ENODEV;
-          \t\tif (psy->dev.parent && of_device_is_compatible(
-          \t\t\t    psy->dev.parent->of_node, "mca,business_battery")) {
-          \t\t\t*val = MCA_BATTERY_RESISTANCE_UOHM;
-          \t\t\trc = 0;
-          \t\t}
-          \t\tpower_supply_put(psy);
-          \t\treturn rc;
-          \t}
-
-          '''
-          fn = fn.replace('if (prop_id >=', 'if (!name || !val || prop_id >=', 1)
-          p.write_text(src[:start] + decl + fn.replace(anchor, guard + anchor) + src[end:])
-          PY
+          cp "$GITHUB_WORKSPACE/haotian/patch-dada-flash.py" out/dada-flash.py
           python3 - <<'PY'
           from pathlib import Path
 
@@ -457,10 +432,18 @@ jobs:
             sources/port/out/compat.log
             sources/port/out/recovered.log
             sources/port/out/first-stage.log
+      - name: Compute vendor cache fingerprint
+        id: vendor_inputs
+        shell: bash
+        run: |
+          {
+            printf '%s\n' '${{ steps.soc_inputs.outputs.digest }}'
+            sha256sum sources/port/src/soc/Module.symvers sources/port/src/soc/gen/autoconf_vendor.h haotian/patch-gpu-uv.py
+          } | sha256sum | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: vendor_cache
         with:
-          key: dada-native-vendor-v1-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}-${{ inputs.reuse_last_cache && 'b6614ee0ba16635618d6b486026236ab7605d6a2691d7ba03b5ae4c6142401d4' || hashFiles('.github/workflows/build.yml') }}
+          key: dada-native-vendor-v2-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}
           path: |
             sources/port/out/tpmods
             sources/port/out/tp-log
@@ -493,46 +476,7 @@ jobs:
             echo 'No exact vendor cache; building all modules'
           fi
           # Patch before build_tp.sh copies the KGSL sources into its staging tree.
-          python3 - <<'PY'
-          from pathlib import Path
-          from subprocess import run
-
-          sources = sorted(Path('/k/port/src').rglob('graphics-kernel/adreno.c'))
-          if not sources:
-              raise SystemExit('Missing KGSL adreno.c')
-          parser = 'static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,'
-          opp = '\tadreno_build_opp_table(&device->pdev->dev, pwr);'
-          param = '''static unsigned int gpu_uv_steps = 1;
-          module_param(gpu_uv_steps, uint, 0444);
-          MODULE_PARM_DESC(gpu_uv_steps, "Shift GPU RPMh voltage corners down by N steps");
-
-          '''
-          shift = '''\tif (gpu_uv_steps && pwr->num_pwrlevels > 1) {
-          \t\tu32 i, last = pwr->num_pwrlevels - 1;
-
-          \t\tfor (i = 0; i < last; i++) {
-          \t\t\tu32 dst = i + min(gpu_uv_steps, last - i);
-          \t\t\tu32 new_v = pwr->pwrlevels[dst].voltage_level;
-
-          \t\t\tif (new_v && new_v < pwr->pwrlevels[i].voltage_level)
-          \t\t\t\tpwr->pwrlevels[i].voltage_level = new_v;
-          \t\t}
-          \t\tdev_info(device->dev, "dada GPU undervolt: shifted %u corner step(s)\\n",
-          \t\t\tgpu_uv_steps);
-          \t}
-
-          '''
-          for src in sources:
-              text = src.read_text()
-              if text.count(parser) != 1 or text.count(opp) != 1 or not (
-                      text.index(parser) < text.index(opp) < text.index('\n}', text.index(parser))):
-                  raise SystemExit(f'Unexpected power level parser in {src}')
-              if 'gpu_uv_steps' not in text:
-                  src.write_text(text.replace(parser, param + parser).replace(opp, shift + opp))
-              elif param + parser not in text or shift + opp not in text:
-                  raise SystemExit(f'Conflicting GPU undervolt patch in {src}')
-              run(['grep', '-Fq', 'dada GPU undervolt:', src], check=True)
-          PY
+          python3 "$GITHUB_WORKSPACE/haotian/patch-gpu-uv.py"
           if [[ "$ONLY_TP" == graphics && "$VENDOR_CACHE_HIT" == 'true' ]]; then
             # build_tp.sh cleans both output dirs, even for a single target.
             test -f out/tp-log/graphics.symvers
@@ -608,10 +552,10 @@ jobs:
           done
           ls -l "$out"/*.ko
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && steps.clang.outcome == 'success' && steps.clang.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.vendor.outcome == 'success' && (steps.core.outputs.cache-hit != 'true' || steps.soc.outputs.cache-hit != 'true' || steps.vendor_cache.outputs.cache-hit != 'true') }}
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ${{ steps.vendor.outcome == 'success' && steps.clang.outputs.cache-primary-key || format('dada-drivers-{0}-{1}', runner.arch, github.run_id) }}
+          key: ${{ steps.clang.outputs.cache-primary-key }}
       - name: Stage matched kernel and module inputs for local packaging
         if: ${{ steps.vendor.outcome == 'success' }}
         shell: bash
