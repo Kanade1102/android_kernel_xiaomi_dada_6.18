@@ -6,6 +6,10 @@ on:
         description: Trace early init and retain a larger panic log in ramoops
         type: boolean
         default: false
+      reuse_last_cache:
+        description: 'Reuse SoC/vendor outputs from run 53103597533 only when just the repack changed'
+        type: boolean
+        default: false
       only_tp:
         description: Rebuild graphics on top of an exact vendor cache; empty = normal build
         type: string
@@ -289,7 +293,7 @@ jobs:
       - uses: actions/cache/restore@v4
         id: soc
         with:
-          key: dada-native-soc-v2-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}-${{ hashFiles('.github/workflows/build.yml') }}
+          key: dada-native-soc-v2-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}-${{ inputs.reuse_last_cache && 'b6614ee0ba16635618d6b486026236ab7605d6a2691d7ba03b5ae4c6142401d4' || hashFiles('.github/workflows/build.yml') }}
           path: |
             sources/port/src/soc
             sources/port/out/soc-*
@@ -453,7 +457,7 @@ jobs:
       - uses: actions/cache/restore@v4
         id: vendor_cache
         with:
-          key: dada-native-vendor-v1-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}-${{ hashFiles('.github/workflows/build.yml') }}
+          key: dada-native-vendor-v1-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}-${{ inputs.reuse_last_cache && 'b6614ee0ba16635618d6b486026236ab7605d6a2691d7ba03b5ae4c6142401d4' || hashFiles('.github/workflows/build.yml') }}
           path: |
             sources/port/out/tpmods
             sources/port/out/tp-log
@@ -623,14 +627,15 @@ jobs:
           port = Path('sources/port')
           out = port / 'out'
           stage = Path('out-oot-repack')
-          seen = {p.name: p for p in (out / 'gki').rglob('*.ko')}
+          seen = {p.name.replace('-', '_'): p for p in (out / 'gki').rglob('*.ko')}
           for root in [out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
               for ko in sorted(root.rglob('*.ko')):
-                  if ko.name in seen:
-                      print(f'Skipping {ko}; using {seen[ko.name]}')
+                  norm_name = ko.name.replace('-', '_')
+                  if norm_name in seen:
+                      print(f'Skipping {ko}; using {seen[norm_name]}')
                       continue
                   copy2(ko, stage / ko.name)
-                  seen[ko.name] = ko
+                  seen[norm_name] = ko
           PY
           find sources/port/src/soc sources/port/out sources/mi sources/power sources/xiaomi \
             -type f -name Module.symvers -exec cp --parents -t out-oot-repack/symvers/ {} +
