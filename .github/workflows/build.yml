@@ -204,7 +204,9 @@ jobs:
             printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$drivers/Makefile"
           grep -Fxq 'source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig" || \
             sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig"
-          sed -i 's/-e NOMOUNT -e FGETPRIORITY/-d NOMOUNT -d FGETPRIORITY/;s/NOMOUNT FGETPRIORITY //' tools/config_gki.sh
+          sed -i 's/^KNAME=.*/KNAME=-SnowKernel/' tools/config_gki.sh
+          grep -Fxq 'KNAME=-SnowKernel' tools/config_gki.sh
+          sed -i 's/-e NOMOUNT -e FGETPRIORITY/-d NOMOUNT -d FGETPRIORITY -d KPM -d UBSAN_TRAP -d UBSAN_LOCAL_BOUNDS --set-val PANIC_TIMEOUT 15/;s/NOMOUNT FGETPRIORITY //' tools/config_gki.sh
           if [[ '${{ inputs.early_debug }}' == true ]]; then
             sed -i '/^\$M olddefconfig/i bash "$ROOT/tools/early-debug.sh" "$C" "$O"' tools/config_gki.sh
             cp ../../early-debug.sh tools/
@@ -261,7 +263,8 @@ jobs:
           fi
           grep -Fx CONFIG_KSU=y out/gki/.config
           grep -w kernelsu_init out/gki/System.map
-          if grep -E '^CONFIG_(NOMOUNT|FGETPRIORITY)=y' out/gki/.config; then exit 1; fi
+          grep -Fx 'CONFIG_LOCALVERSION="-SnowKernel"' out/gki/.config
+          if grep -E '^CONFIG_(NOMOUNT|FGETPRIORITY|KPM|UBSAN_TRAP|UBSAN_LOCAL_BOUNDS)=y' out/gki/.config; then exit 1; fi
       - uses: actions/cache/save@v4
         if: steps.core.outputs.cache-hit != 'true' && steps.gki.outcome == 'success'
         with:
