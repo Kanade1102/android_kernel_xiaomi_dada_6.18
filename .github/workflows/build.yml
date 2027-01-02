@@ -525,9 +525,12 @@ jobs:
           fi
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
           grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
+          grep -w mca_qcom_subpmic_proxy /k/power/drivers/Module.symvers > out/mca-hboost.symvers
+          test -s out/mca-hboost.symvers
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
-          sed -i 's|find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers|find "$ROOT/out/oplus" "$ROOT/out/extra" /k/power -name Module.symvers|' scripts/build_vendor.sh
-          grep -Fq '/k/power -name Module.symvers' scripts/build_vendor.sh
+          sed -i 's|"$ROOT"/out/extra/\*/Module.symvers|"$ROOT"/out/extra/*/Module.symvers "$ROOT"/out/mca-hboost.symvers|' scripts/build_vendor.sh
+          sed -i 's|find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers|find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers; echo "$ROOT/out/mca-hboost.symvers"|' scripts/build_vendor.sh
+          grep -Fq 'mca-hboost.symvers' scripts/build_vendor.sh
           JOBS="$(nproc)" bash scripts/build_vendor.sh
           rm -rf out/vendor-symvers
           mkdir -p out/vendor-symvers
@@ -828,9 +831,12 @@ jobs:
           bash /k/port/tools/prep_common.sh
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
           grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
+          grep -w mca_qcom_subpmic_proxy /k/power/drivers/Module.symvers > out/mca-hboost.symvers
+          test -s out/mca-hboost.symvers
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
-          sed -i 's|find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers|find "$ROOT/out/oplus" "$ROOT/out/extra" /k/power -name Module.symvers|' scripts/build_vendor.sh
-          grep -Fq '/k/power -name Module.symvers' scripts/build_vendor.sh
+          sed -i 's|"$ROOT"/out/extra/\*/Module.symvers|"$ROOT"/out/extra/*/Module.symvers "$ROOT"/out/mca-hboost.symvers|' scripts/build_vendor.sh
+          sed -i 's|find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers|find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers; echo "$ROOT/out/mca-hboost.symvers"|' scripts/build_vendor.sh
+          grep -Fq 'mca-hboost.symvers' scripts/build_vendor.sh
           JOBS="$(nproc)" bash scripts/build_vendor.sh
           ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
           rm -rf out/vendor-symvers
