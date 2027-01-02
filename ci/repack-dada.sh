@@ -105,7 +105,11 @@ seen = {}
 dups = []
 for part in ('vendor_ramdisk', 'system_dlkm', 'vendor_dlkm'):
     mdir = Path('out-images/staging') / part / 'lib/modules'
-    for ko in sorted(mdir.glob('*.ko')):
+    mload = mdir / 'modules.load'
+    loaded = [mdir / l.strip() for l in mload.read_text().splitlines() if l.strip()] if mload.is_file() else sorted(mdir.glob('*.ko'))
+    for ko in loaded:
+        if not ko.is_file():
+            continue
         b = ko.read_bytes()
         smap, secs = crc.sections(b)
         for sym in crc.exports(b, smap, secs):
