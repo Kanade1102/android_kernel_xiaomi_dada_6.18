@@ -16,7 +16,7 @@ TP="$ROOT/src/mods8850/vendor/qcom/opensource"
 TPCONF="$ROOT/out/tp-autoconf.h"
 [ -f "$TPCONF" ] || soc_autoconf "$TPCONF" techpacks
 
-rm -rf "$OUTD" "$WORK"
+rm -rf "$WORK"
 mkdir -p "$OUTD" "$WORK"
 
 # Collect all existing Module.symvers from SoC + techpacks + vendor + dada.
@@ -35,8 +35,11 @@ fix618_tree() {
   python3 -I "$ROOT/scripts/vendor_fix618.py" "$dir" || true
 }
 
-# 1. Rebuild qca_cld3_peach_v2.ko via build_vendor.sh's own op13 pipeline (reuses exact flags + hot ccache).
+# 1. Rebuild qca_cld3_peach_v2.ko via build_vendor.sh's own op13 pipeline (skip if prefix-cached).
 echo "=== [dada-hw] 1/4: qca_cld3_peach_v2 (fixed WLAN_INI_FILE) ==="
+if [ -s "$OUTD/qca_cld3_peach_v2.ko" ] && strings "$OUTD/qca_cld3_peach_v2.ko" | grep -Fq 'wlan/qca_cld/peach_v2/WCNSS_qcom_cfg.ini'; then
+  echo "  CACHED: qca_cld3_peach_v2.ko (already verified wlan/qca_cld/peach_v2/WCNSS_qcom_cfg.ini)"
+else
 for wh in \
   "$ROOT/src/mods8750/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h" \
   "$ROOT/src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h"; do
@@ -75,6 +78,7 @@ test -s "$ROOT/out/dada-hw-wlan-out/qca_cld3_peach_v2.ko"
 cp -f "$ROOT/out/dada-hw-wlan-out/qca_cld3_peach_v2.ko" "$OUTD/"
 strings "$OUTD/qca_cld3_peach_v2.ko" | grep -Fq 'wlan/qca_cld/peach_v2/WCNSS_qcom_cfg.ini'
 echo "  OK: qca_cld3_peach_v2.ko (verified wlan/qca_cld/peach_v2/WCNSS_qcom_cfg.ini)"
+fi
 
 # 2. Xiaomi dada display-drivers (msm_drm.ko with mi_disp: brightness, ESD, /dev/mi_display/disp_feature).
 echo "=== [dada-hw] 2/4: xiaomi-dada display-drivers (msm_drm.ko) ==="
@@ -85,6 +89,9 @@ for r in "$TP"/*; do
   [ "$(basename "$r")" = display-drivers ] || ln -sfn "$r" "$D_WORK/$(basename "$r")"
 done
 fix618_tree "$D_WORK/display-drivers"
+# Linux 6.18 drm_bridge_funcs.attach takes (bridge, encoder, flags).
+sed -i -E 's/dp_bridge_attach\(struct drm_bridge \*([a-zA-Z0-9_]+),[[:space:]]*enum drm_bridge_attach_flags/dp_bridge_attach(struct drm_bridge *\1, struct drm_encoder *encoder, enum drm_bridge_attach_flags/' \
+  "$D_WORK/display-drivers/msm/dp/dp_drm.c"
 MMINC="$TP/synx-kernel/msm/synx $TP/synx-kernel/include $TP/synx-kernel/include/uapi \
        $TP/synx-kernel/include/uapi/synx/media $TP/mm-drivers/hw_fence/include \
        $TP/mm-drivers/hfi_core/inc $TP/mm-drivers/msm_ext_display/include \
@@ -143,13 +150,15 @@ if text.count(anchor) == 1 and block not in text:
     src.write_text(text.replace(anchor, block + anchor, 1))
 PY
 fix618_tree "$A_WORK"
+# Build machine_dlkm only (do not recurse into codecs/ which are already built).
+sed -i '/codecs\//d' "$A_WORK/asoc/Kbuild"
 if "${KMAKE[@]}" -j"$J" M="$A_WORK/asoc" modules \
-  KERNEL_SRC="$C" CONFIG_ARCH_SUN=y AUDIO_ROOT="$A_WORK" \
+  KERNEL_SRC="$C" CONFIG_ARCH_SUN=y AUDIO_ROOT="$A_WORK" MODNAME=machine_dlkm \
   KBUILD_EXTRA_SYMBOLS="$SYMS" \
   NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi -I$A_WORK/include -I$A_WORK/include/uapi" \
   KCFLAGS="-Wno-error -include $TPCONF" > "$WORK/audio.log" 2>&1; then
-  [ -f "$A_WORK/asoc/machine_dlkm.ko" ] && cp -f "$A_WORK/asoc/machine_dlkm.ko" "$OUTD/"
-  echo "  OK: xiaomi-dada machine_dlkm.ko"
+  find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -exec cp -f {} "$OUTD/" \;
+  echo "  OK: xiaomi-dada audio/asoc ($(find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -printf '%f '))"
 else
   echo "::warning::xiaomi-dada audio-kernel/asoc failed (showing first 35 errors):"
   grep -E ': (fatal )?error: |^ERROR: modpost' "$WORK/audio.log" | head -35 || tail -35 "$WORK/audio.log"
@@ -165,12 +174,43 @@ if [ -f "$ois" ]; then
           s/for (i=0; i<MAX_FW_COUNT; i++)/for (i=0; i<MAX_FW_COUNT \&\& fw_name[i]; i++)/' "$ois"
 fi
 fix618_tree "$C_WORK"
+cat > "$WORK/cam_gpio_compat.h" <<'EOF'
+#ifndef _CAM_GPIO_COMPAT_H_
+#define _CAM_GPIO_COMPAT_H_
+#include <linux/gpio.h>
+#ifndef CONFIG_GPIOLIB_LEGACY
+struct gpio {
+	unsigned gpio;
+	unsigned long flags;
+	const char *label;
+};
+static inline int gpio_request_array(const struct gpio *array, size_t num)
+{
+	int i, err;
+	for (i = 0; i < num; i++) {
+		err = gpio_request_one(array[i].gpio, array[i].flags, array[i].label);
+		if (err) {
+			while (i--)
+				gpio_free(array[i].gpio);
+			return err;
+		}
+	}
+	return 0;
+}
+static inline void gpio_free_array(const struct gpio *array, size_t num)
+{
+	while (num--)
+		gpio_free(array[num].gpio);
+}
+#endif
+#endif
+EOF
 if "${KMAKE[@]}" -j"$J" M="$C_WORK" modules \
   KERNEL_SRC="$C" KERNEL_ROOT="$C" CONFIG_ARCH_SUN=y \
   CAMERA_KERNEL_ROOT="$C_WORK" MODNAME=camera \
   KBUILD_EXTRA_SYMBOLS="$SYMS" \
   NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi$EI" \
-  KCFLAGS="-Wno-error -include $TPCONF" > "$WORK/camera.log" 2>&1; then
+  KCFLAGS="-Wno-error -include $TPCONF -include $WORK/cam_gpio_compat.h" > "$WORK/camera.log" 2>&1; then
   find "$C_WORK" -name '*.ko' -exec cp -f {} "$OUTD/" \;
   echo "  OK: xiaomi-dada camera-kernel ($(find "$C_WORK" -name '*.ko' | wc -l) .ko)"
 else

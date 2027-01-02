@@ -576,6 +576,8 @@ jobs:
         with:
           path: sources/port/out/dada-hw
           key: dada-hw-v1-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-${{ hashFiles('ci/build-dada-hw.sh') }}
+          restore-keys: |
+            dada-hw-v1-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-
       - name: Build Xiaomi dada hardware overrides (Wi-Fi, display mi_disp, audio, camera)
         if: ${{ !inputs.full_build && steps.dada_hw_cache.outputs.cache-hit != 'true' }}
         shell: bash
