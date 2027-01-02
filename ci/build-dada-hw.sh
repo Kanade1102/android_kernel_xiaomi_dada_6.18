@@ -57,14 +57,16 @@ old_syms = 'find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers'
 new_syms = 'find "$ROOT/out/vendor-symvers" "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers 2>/dev/null'
 assert old_syms in src, 'SYMS anchor not found in build_vendor.sh'
 src = src.replace(old_syms, new_syms)
-# Restrict wanted list to qca_cld3_peach_v2 only and exit after pass 1.
-anchor = 'build_pass "$P1" "$W/wanted.txt"'
-assert anchor in src, 'build_pass anchor not found in build_vendor.sh'
+# Restrict wanted list to qca_cld3_peach_v2 only and treat cached vendormods as already built.
+anchor = 'build "$P1" "$ST/first_stage.load:$ST/vendor_dlkm.load:$ST/system_dlkm.load" \\'
+assert anchor in src, 'build pass 1 anchor not found in build_vendor.sh'
 hook = (
-    'printf "qca_cld3_peach_v2\\n" > "$W/wanted.txt"\n'
+    'printf "qca_cld3_peach_v2.ko\\n" > "$W/wlan-only.load"\n'
+    'cp -n "$ROOT"/out/vendormods/*.ko "$HAVE/" 2>/dev/null || true\n'
     'rm -f "$HAVE/qca_cld3_peach_v2.ko"\n'
-    'build_pass "$P1" "$W/wanted.txt"\n'
-    'exit 0'
+    'build "$P1" "$W/wlan-only.load"\n'
+    'exit 0\n'
+    '# ' + anchor
 )
 src = src.replace(anchor, hook, 1)
 Path('scripts/build_wlan_only.sh').write_text(src, encoding='utf-8')
