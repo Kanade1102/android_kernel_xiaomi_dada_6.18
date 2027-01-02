@@ -31,7 +31,7 @@ done
 fix618_tree() {
   local dir=$1
   python3 -I "$REF/k618_fix618.py" "$dir" | grep -v 'k618_fix618: 0 files changed' || true
-  python3 -I "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" "$dir" || true
+  python3 -I "$ROOT/scripts/vendor_fix618.py" "$dir" || true
 }
 
 # 1. Rebuild qca_cld3_peach_v2.ko with fixed WLAN_INI_FILE (fast ~40s via hot ccache).
@@ -48,7 +48,8 @@ W_INC="-I$S/include -I$S/include/uapi -I$W_SRC/vendor/qcom/opensource/wlan/platf
 "${KMAKE[@]}" -j"$J" M="$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0" \
   KERNEL_SRC="$C" CONFIG_ARCH_SUN=y \
   WLAN_ROOT="$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0" \
-  WLAN_COMMON_ROOT="$W_SRC/vendor/qcom/opensource/wlan/qca-wifi-host-cmn" \
+  WLAN_COMMON_ROOT="../qca-wifi-host-cmn" \
+  WLAN_COMMON_INC="$W_SRC/vendor/qcom/opensource/wlan/qca-wifi-host-cmn" \
   WLAN_FW_API="$W_SRC/vendor/qcom/opensource/wlan/fw-api" \
   WLAN_PROFILE=peach_v2 DYNAMIC_SINGLE_CHIP=peach_v2 MODNAME=qca_cld3_peach_v2 DEVNAME=peach_v2 \
   CONFIG_IPA_OUT_OF_TREE=y CONFIG_QCA_CLD_WLAN_PROFILE=sun_gki_peach-v2 \
