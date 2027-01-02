@@ -165,7 +165,7 @@ for cf in Path(sys.argv[4]).rglob('*.c'):
     if 'of_property_for_each_u32(' not in txt:
         continue
     ntxt = re.sub(
-        r'of_property_for_each_u32\(\s*([^,]+),\s*([^,]+),\s*[^,]+,\s*[^,]+,\s*([^)]+)\)',
+        r'of_property_for_each_u32\(\s*([^,]+),\s*("(?:[^"\\]|\\.)*"|[^,]+),\s*[^,]+,\s*[^,]+,\s*([^)]+)\)',
         r'of_property_for_each_u32(\1, \2, \3)',
         txt,
     )
