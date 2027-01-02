@@ -32,7 +32,7 @@ port = Path('sources/port')
 out = port / 'out'
 stage = Path('out-oot-repack')
 seen = {p.name.replace('-', '_'): p for p in (out / 'gki').rglob('*.ko')}
-for root in [out / 'dada-oplus', out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
+for root in [out / 'dada-hw', out / 'dada-oplus', out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
     for ko in sorted(root.rglob('*.ko')):
         # Exclude CoreSight core, QCOM reference touch-drivers (qts/st_fts/focaltech_fts/goodix_ts;
         # dada synaptics_tcm2 embeds qts_core), and unused sia91xx (dada uses cs35l43_dlkm; sia91xx

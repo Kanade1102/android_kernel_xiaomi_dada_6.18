@@ -534,9 +534,12 @@ jobs:
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
           grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
           # Dada stores WCNSS_qcom_cfg.ini under wlan/qca_cld/peach_v2/, not wlan/WCNSS_qcom_cfg.ini.
-          sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' \
-            src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
-          ! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
+          for wh in \
+            src/mods8750/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h \
+            src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h; do
+            sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' "$wh"
+            ! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' "$wh"
+          done
           grep -w mca_qcom_subpmic_proxy /k/power/drivers/Module.symvers > out/mca-hboost.symvers
           test -s out/mca-hboost.symvers
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
@@ -567,6 +570,16 @@ jobs:
             sources/port/out/vendormods
             sources/port/out/waltmods
             sources/port/out/vendor-symvers
+      - uses: actions/cache@v4
+        id: dada_hw_cache
+        if: ${{ !inputs.full_build }}
+        with:
+          path: sources/port/out/dada-hw
+          key: dada-hw-v1-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-${{ hashFiles('ci/build-dada-hw.sh') }}
+      - name: Build Xiaomi dada hardware overrides (Wi-Fi, display mi_disp, audio, camera)
+        if: ${{ !inputs.full_build && steps.dada_hw_cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: bash ci/build-dada-hw.sh
       - uses: actions/cache@v4
         id: oplus_cache
         if: ${{ !inputs.full_build }}
@@ -844,9 +857,12 @@ jobs:
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
           grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
           # Dada stores WCNSS_qcom_cfg.ini under wlan/qca_cld/peach_v2/, not wlan/WCNSS_qcom_cfg.ini.
-          sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' \
-            src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
-          ! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
+          for wh in \
+            src/mods8750/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h \
+            src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h; do
+            sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' "$wh"
+            ! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' "$wh"
+          done
           grep -w mca_qcom_subpmic_proxy /k/power/drivers/Module.symvers > out/mca-hboost.symvers
           test -s out/mca-hboost.symvers
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh

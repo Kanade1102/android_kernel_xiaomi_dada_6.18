@@ -57,8 +57,9 @@ runs:
         persist-credentials: false
         sparse-checkout-cone-mode: false
         sparse-checkout: |
-          /qcom/opensource/audio-kernel/asoc/codecs/cs35l43/
-          /qcom/opensource/audio-kernel/include/asoc/cs35l43.h
+          /qcom/opensource/audio-kernel/
+          /qcom/opensource/display-drivers/
+          /qcom/opensource/camera-kernel/
     - uses: actions/checkout@v4
       if: inputs.worker != 'true'
       with:
