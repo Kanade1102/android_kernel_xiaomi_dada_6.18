@@ -243,7 +243,7 @@ cat > "$WORK/disp_618_compat.h" <<'EOF'
 #endif
 static inline int mipi_dsi_dcs_set_tear_off(struct mipi_dsi_device *dsi)
 {
-	return mipi_dsi_dcs_write(dsi, MIPI_DSI_DCS_SET_TEAR_OFF, NULL, 0);
+	return mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_TEAR_OFF, NULL, 0);
 }
 #endif
 EOF
