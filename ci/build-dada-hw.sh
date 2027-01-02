@@ -80,8 +80,19 @@ strings "$OUTD/qca_cld3_peach_v2.ko" | grep -Fq 'wlan/qca_cld/peach_v2/WCNSS_qco
 echo "  OK: qca_cld3_peach_v2.ko (verified wlan/qca_cld/peach_v2/WCNSS_qcom_cfg.ini)"
 fi
 
+MMINC="$TP/synx-kernel/msm/synx $TP/synx-kernel/include $TP/synx-kernel/include/uapi \
+       $TP/synx-kernel/include/uapi/synx/media $TP/mm-drivers/hw_fence/include \
+       $TP/mm-drivers/hfi_core/inc $TP/mm-drivers/msm_ext_display/include \
+       $TP/mm-drivers/sync_fence/include $TP/securemsm-kernel/hdcp \
+       $TP/securemsm-kernel $TP/securemsm-kernel/include $TP/securemsm-kernel/include/linux \
+       $TP/dsp-kernel/include"
+EI=; for i in $MMINC; do EI="$EI -I$i"; done
+
 # 2. Xiaomi dada display-drivers (msm_drm.ko with mi_disp: brightness, ESD, /dev/mi_display/disp_feature).
 echo "=== [dada-hw] 2/4: xiaomi-dada display-drivers (msm_drm.ko) ==="
+if [ -s "$OUTD/msm_drm.ko" ]; then
+  echo "  CACHED: msm_drm.ko"
+else
 D_WORK="$WORK/disp"
 mkdir -p "$D_WORK"
 cp -a "$DADA_OOT/display-drivers" "$D_WORK/display-drivers"
@@ -89,10 +100,12 @@ for r in "$TP"/*; do
   [ "$(basename "$r")" = display-drivers ] || ln -sfn "$r" "$D_WORK/$(basename "$r")"
 done
 fix618_tree "$D_WORK/display-drivers"
-# Linux 6.18 drm_bridge_funcs.attach takes (bridge, encoder, flags).
-python3 - "$D_WORK/display-drivers/msm/dp/dp_drm.c" <<'PY'
+# Linux 6.18 drm_bridge_funcs.attach takes (bridge, encoder, flags) and
+# drm_dp_add_payload_part2 takes (mgr, payload) without state.
+python3 - "$D_WORK/display-drivers/msm/dp/dp_drm.c" "$D_WORK/display-drivers/msm/dp/dp_mst_drm.c" <<'PY'
 import re, sys
 from pathlib import Path
+
 p = Path(sys.argv[1])
 t = p.read_text()
 t2 = re.sub(
@@ -102,14 +115,29 @@ t2 = re.sub(
 )
 assert t2 != t, 'dp_bridge_attach not matched'
 p.write_text(t2)
+
+p2 = Path(sys.argv[2])
+m = p2.read_text()
+m2 = re.sub(
+    r'(dp_mst_bridge_attach\(\s*struct drm_bridge \*\w+,\s*)(enum drm_bridge_attach_flags)',
+    r'\1struct drm_encoder *encoder, \2',
+    m,
+)
+assert m2 != m, 'dp_mst_bridge_attach not matched'
+wrapper = (
+    'static int dp_mst_add_payload_part2(struct drm_dp_mst_topology_mgr *mgr,\n'
+    '\t\tstruct drm_atomic_state *state,\n'
+    '\t\tstruct drm_dp_mst_atomic_payload *payload)\n'
+    '{\n'
+    '\treturn drm_dp_add_payload_part2(mgr, payload);\n'
+    '}\n\n'
+)
+anchor = 'static const struct dp_drm_mst_fw_helper_ops drm_dp_mst_fw_helper_ops = {'
+assert anchor in m2, 'drm_dp_mst_fw_helper_ops anchor not found'
+m2 = m2.replace(anchor, wrapper + anchor, 1)
+m2 = m2.replace('= drm_dp_add_payload_part2,', '= dp_mst_add_payload_part2,')
+p2.write_text(m2)
 PY
-MMINC="$TP/synx-kernel/msm/synx $TP/synx-kernel/include $TP/synx-kernel/include/uapi \
-       $TP/synx-kernel/include/uapi/synx/media $TP/mm-drivers/hw_fence/include \
-       $TP/mm-drivers/hfi_core/inc $TP/mm-drivers/msm_ext_display/include \
-       $TP/mm-drivers/sync_fence/include $TP/securemsm-kernel/hdcp \
-       $TP/securemsm-kernel $TP/securemsm-kernel/include $TP/securemsm-kernel/include/linux \
-       $TP/dsp-kernel/include"
-EI=; for i in $MMINC; do EI="$EI -I$i"; done
 if "${KMAKE[@]}" -j"$J" M="$D_WORK/display-drivers" modules \
   KERNEL_SRC="$C" KERNEL_ROOT="$C" CONFIG_ARCH_SUN=y \
   DISPLAY_ROOT="$D_WORK/display-drivers" CONFIG_DRM_MSM=m MODNAME=msm_drm \
@@ -122,12 +150,17 @@ else
   echo "::warning::xiaomi-dada display-drivers failed (showing first 35 errors):"
   grep -E ': (fatal )?error: |^ERROR: modpost' "$WORK/display.log" | head -35 || tail -35 "$WORK/display.log"
 fi
+fi
 
 # 3. Xiaomi dada audio-kernel/asoc (machine_dlkm.ko for cs35l43 speakers).
 echo "=== [dada-hw] 3/4: xiaomi-dada audio-kernel/asoc (machine_dlkm.ko) ==="
+if [ -s "$OUTD/machine_dlkm.ko" ]; then
+  echo "  CACHED: machine_dlkm.ko"
+else
 A_WORK="$WORK/audio"
 cp -a "$DADA_OOT/audio-kernel" "$A_WORK"
 sed -i '/COMP_CODEC("cs40l26-codec.1.auto", "cs40l26-pcm"),/d' "$A_WORK/asoc/msm_dailink.h"
+sed -i 's/asoc_rtd_to_codec(/snd_soc_rtd_to_codec(/g' "$A_WORK/asoc/sun.c"
 python3 - "$A_WORK/asoc/sun.c" <<'PY'
 from pathlib import Path
 import sys
@@ -167,16 +200,20 @@ if "${KMAKE[@]}" -j"$J" M="$A_WORK/asoc" modules \
   KERNEL_SRC="$C" CONFIG_ARCH_SUN=y CONFIG_SND_SOC_SUN=m AUDIO_ROOT="$A_WORK" MODNAME=machine_dlkm \
   KBUILD_EXTRA_SYMBOLS="$SYMS" \
   NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi -I$A_WORK/include -I$A_WORK/include/uapi" \
-  KCFLAGS="-Wno-error -include $TPCONF" > "$WORK/audio.log" 2>&1; then
+  KCFLAGS="-Wno-error -include $TPCONF -include $A_WORK/config/sunautoconf.h" > "$WORK/audio.log" 2>&1; then
   find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -exec cp -f {} "$OUTD/" \;
   echo "  OK: xiaomi-dada audio/asoc ($(find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -printf '%f '))"
 else
   echo "::warning::xiaomi-dada audio-kernel/asoc failed (showing first 35 errors):"
   grep -E ': (fatal )?error: |^ERROR: modpost' "$WORK/audio.log" | head -35 || tail -35 "$WORK/audio.log"
 fi
+fi
 
 # 4. Xiaomi dada camera-kernel (camera.ko with qcom,csiphy-v2.3.0-o3 + cam_smmu fix).
 echo "=== [dada-hw] 4/4: xiaomi-dada camera-kernel (camera.ko) ==="
+if [ -s "$OUTD/camera.ko" ]; then
+  echo "  CACHED: camera.ko"
+else
 C_WORK="$WORK/camera"
 cp -a "$DADA_OOT/camera-kernel" "$C_WORK"
 ois="$C_WORK/drivers/cam_sensor_module/cam_ois/cam_ois_core.c"
@@ -184,6 +221,21 @@ if [ -f "$ois" ]; then
   sed -i 's/fw_num < MAX_FW_COUNT;fw_num++,j++/fw_num < MAX_FW_COUNT \&\& fw_name_exten[fw_num][0];fw_num++,j++/;
           s/for (i=0; i<MAX_FW_COUNT; i++)/for (i=0; i<MAX_FW_COUNT \&\& fw_name[i]; i++)/' "$ois"
 fi
+# Linux 6.18 replaced debugfs_rename() with debugfs_change_name().
+python3 - "$C_WORK/drivers/cam_sensor_module/cam_cci/cam_cci_debug_util.c" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+t = p.read_text()
+old = '''\tdbgfileptr = debugfs_rename(cci_dbg->parent_entry, cci_dbg->entry,
+\t\tcci_dbg->parent_entry, device_name);
+\tif (!dbgfileptr) {'''
+new = '''\t(void)dbgfileptr;
+\trc = debugfs_change_name(cci_dbg->entry, "%s", device_name);
+\tif (rc) {'''
+assert old in t, 'debugfs_rename block not matched'
+p.write_text(t.replace(old, new, 1))
+PY
 fix618_tree "$C_WORK"
 cat > "$WORK/cam_gpio_compat.h" <<'EOF'
 #ifndef _CAM_GPIO_COMPAT_H_
@@ -225,6 +277,7 @@ if "${KMAKE[@]}" -j"$J" M="$C_WORK" modules \
 else
   echo "::warning::xiaomi-dada camera-kernel failed (showing first 35 errors):"
   grep -E ': (fatal )?error: |^ERROR: modpost' "$WORK/camera.log" | head -35 || tail -35 "$WORK/camera.log"
+fi
 fi
 
 echo "=== [dada-hw] staged modules ==="
