@@ -25,7 +25,7 @@ env:
   OP13_LOGGER: '0'
   OP13_MEMCOMP: '0'
   CCACHE_DIR: ${{ github.workspace }}/.ccache
-  CCACHE_MAXSIZE: ${{ inputs.full_build && '8G' || '5G' }}
+  CCACHE_MAXSIZE: 8G
   CCACHE_COMPILERCHECK: ${{ inputs.full_build && 'content' || 'mtime' }}
 jobs:
   resolve:
@@ -185,6 +185,9 @@ jobs:
         if: ${{ !inputs.full_build }}
         with:
           key: dada-native-core-v1-${{ runner.arch }}-${{ inputs.early_debug }}-${{ steps.core_inputs.outputs.digest }}
+          restore-keys: |
+            dada-native-core-v1-${{ runner.arch }}-${{ inputs.early_debug }}-
+            dada-native-core-v1-${{ runner.arch }}-
           path: |
             sources/port/out/gki
             sources/port/out/gki-staging
@@ -752,7 +755,9 @@ jobs:
       - name: Compile weighted op13 vendor shard into ccache
         env:
           VENDOR_SCAN_DIR: ${{ github.workspace }}/.vendor-scan
-        run: bash ci/vendor-part.sh "${{ matrix.shard }}" 4
+        run: |
+          bash /k/port/tools/prep_common.sh
+          bash ci/vendor-part.sh "${{ matrix.shard }}" 4
       - name: Pack vendor compiler seed
         run: |
           python3 "$GITHUB_WORKSPACE/ci/full_seeds.py" pack-vcc \
@@ -810,6 +815,7 @@ jobs:
           VENDOR_SCAN_DIR: ${{ github.workspace }}/.vendor-scan
         run: |
           cd /k/port
+          bash /k/port/tools/prep_common.sh
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
           JOBS="$(nproc)" bash scripts/build_vendor.sh

@@ -28,13 +28,14 @@ def assign_shards(plan: list[tuple[str, str, str, int]], total: int) -> list[lis
     return buckets
 
 
-def compile_one(args, name: str, pkg: str, base: str) -> tuple[str, int]:
+def compile_one(args, name: str, pkg: str, base: str, per_target_jobs: int) -> tuple[str, int]:
     mo = args.pass_dir / 'obj' / name
     mo.mkdir(parents=True, exist_ok=True)
     cmd = [
         'make', '-C', str(args.common), f'O={args.out_gki}',
         'ARCH=arm64', 'LLVM=1', 'LLVM_IAS=1', 'LOCALVERSION=',
         'KCPPFLAGS=-D__ANDROID_COMMON_KERNEL__', '-k',
+        f'-j{per_target_jobs}',
         f'M={args.tree / pkg}', f'MO={mo}', f'OPMOD={base}',
         'modules.order',
         f'NOSTDINC_FLAGS=-nostdinc -I{args.pass_dir / "inc"} -I{args.soc / "include"} '
@@ -42,10 +43,7 @@ def compile_one(args, name: str, pkg: str, base: str) -> tuple[str, int]:
         f'-idirafter {args.common} -idirafter {args.soc}',
         f'KCFLAGS=-Wno-error -include {args.conf}',
     ]
-    env = os.environ.copy()
-    if args.jobserver:
-        env['MAKEFLAGS'] = args.jobserver
-    proc = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL,
+    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return name, proc.returncode
 
@@ -80,8 +78,15 @@ def main():
     weight = sum(x[3] for x in mine)
     start = time.monotonic()
     ok = fail = 0
-    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        futs = [pool.submit(compile_one, args, name, pkg, base) for name, pkg, base, _ in mine]
+    jobs = max(1, args.jobs)
+    if len(mine) <= 1:
+        workers, per_target_jobs = 1, jobs
+    else:
+        per_target_jobs = 2 if jobs >= 2 else 1
+        workers = max(1, jobs // per_target_jobs)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(compile_one, args, name, pkg, base, per_target_jobs)
+                for name, pkg, base, _ in mine]
         for fut in as_completed(futs):
             _, rc = fut.result()
             if rc == 0:
