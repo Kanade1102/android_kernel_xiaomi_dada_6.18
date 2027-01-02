@@ -90,8 +90,8 @@ EI=; for i in $MMINC; do EI="$EI -I$i"; done
 
 # 2. Xiaomi dada display-drivers (msm_drm.ko with mi_disp: brightness, ESD, /dev/mi_display/disp_feature).
 echo "=== [dada-hw] 2/4: xiaomi-dada display-drivers (msm_drm.ko) ==="
-if [ -s "$OUTD/msm_drm.ko" ]; then
-  echo "  CACHED: msm_drm.ko"
+if [ -s "$OUTD/msm_drm.ko" ] && strings "$OUTD/msm_drm.ko" | grep -Fq 'get_hw_country_version'; then
+  echo "  CACHED: msm_drm.ko (verified get_hw_country_version + mi_disp)"
 else
 D_WORK="$WORK/disp"
 mkdir -p "$D_WORK"
@@ -269,7 +269,7 @@ if "${KMAKE[@]}" -k -j"$J" M="$D_WORK/display-drivers" modules \
   DISPLAY_ROOT="$D_WORK/display-drivers" CONFIG_DRM_MSM=m MODNAME=msm_drm \
   KBUILD_EXTRA_SYMBOLS="$SYMS" \
   NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi$EI$HWID_INC" \
-  KCFLAGS="-Wno-error -include $TPCONF -include $WORK/disp_618_compat.h" > "$WORK/display.log" 2>&1; then
+  KCFLAGS="-Wno-error -DCONFIG_MI_HARDWARE_ID_MODULE=1 -include $WORK/disp_618_compat.h" > "$WORK/display.log" 2>&1; then
   find "$D_WORK/display-drivers" -name '*.ko' -exec cp -f {} "$OUTD/" \;
   echo "  OK: xiaomi-dada display-drivers ($(find "$D_WORK/display-drivers" -name '*.ko' | wc -l) .ko)"
 else
@@ -280,8 +280,8 @@ fi
 
 # 3. Xiaomi dada audio-kernel/asoc (machine_dlkm.ko for cs35l43 speakers).
 echo "=== [dada-hw] 3/4: xiaomi-dada audio-kernel/asoc (machine_dlkm.ko) ==="
-if [ -s "$OUTD/machine_dlkm.ko" ]; then
-  echo "  CACHED: machine_dlkm.ko"
+if [ -s "$OUTD/machine_dlkm.ko" ] && strings "$OUTD/machine_dlkm.ko" | grep -Fq 'cs35l43-rx-0040'; then
+  echo "  CACHED: machine_dlkm.ko (verified cs35l43-rx-0040)"
 else
 A_WORK="$WORK/audio"
 cp -a "$DADA_OOT/audio-kernel" "$A_WORK"
@@ -326,9 +326,10 @@ if "${KMAKE[@]}" -j"$J" M="$A_WORK/asoc" modules \
   KERNEL_SRC="$C" CONFIG_ARCH_SUN=y CONFIG_SND_SOC_SUN=m AUDIO_ROOT="$A_WORK" MODNAME=machine_dlkm \
   KBUILD_EXTRA_SYMBOLS="$SYMS" \
   NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi -I$A_WORK/include -I$A_WORK/include/uapi" \
-  KCFLAGS="-Wno-error -include $TPCONF -include $A_WORK/config/sunautoconf.h" > "$WORK/audio.log" 2>&1; then
+  KCFLAGS="-Wno-error -DCONFIG_TARGET_PRODUCT_DADA=1 -include $TPCONF -include $A_WORK/config/sunautoconf.h" > "$WORK/audio.log" 2>&1; then
   find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -exec cp -f {} "$OUTD/" \;
-  echo "  OK: xiaomi-dada audio/asoc ($(find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -printf '%f '))"
+  strings "$OUTD/machine_dlkm.ko" | grep -Fq 'cs35l43-rx-0040'
+  echo "  OK: xiaomi-dada audio/asoc ($(find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -printf '%f ') — verified cs35l43-rx-0040)"
 else
   echo "::warning::xiaomi-dada audio-kernel/asoc failed (showing first 35 errors):"
   grep -E ': (fatal )?error: |^ERROR: modpost' "$WORK/audio.log" | head -35 || tail -35 "$WORK/audio.log"
