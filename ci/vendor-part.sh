@@ -5,6 +5,7 @@ shard=${1:?vendor-part: shard index required}
 total=${2:?vendor-part: total shard count required}
 cd /k/port
 cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
+grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
 python3 - <<'PY'
 from pathlib import Path
 

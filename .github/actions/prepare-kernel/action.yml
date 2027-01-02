@@ -214,6 +214,10 @@ runs:
         sed -i 's/-palaziks[^ ]*ShiftPorts/-SnowKernel/' scripts/build_gki.sh
         grep -Fq -- '-SnowKernel$' scripts/build_gki.sh
         sed -i 's/-e NOMOUNT -e FGETPRIORITY/-d NOMOUNT -d FGETPRIORITY -d KPM -d UBSAN_TRAP -d UBSAN_LOCAL_BOUNDS --set-val PANIC_TIMEOUT 15/;s/NOMOUNT FGETPRIORITY //' tools/config_gki.sh
+        # Dada uses SoC qti_pmic_glink/ucsi_qti_glink; drop ACK pmic_glink/ucsi so GKI does not
+        # emit duplicate qmi_helpers/pdr_interface with mismatched qmi_txn MODVERSIONS CRCs.
+        sed -i 's/\bQCOM_PMIC_GLINK\b//g;s/\bUCSI_PMIC_GLINK\b//g' tools/config_gki.sh
+        ! grep -Eq 'QCOM_PMIC_GLINK|UCSI_PMIC_GLINK' tools/config_gki.sh
         if [[ '${{ inputs.early_debug }}' == true ]]; then
           sed -i '/^\$M olddefconfig/i bash "$ROOT/tools/early-debug.sh" "$C" "$O"' tools/config_gki.sh
           cp ../../early-debug.sh tools/

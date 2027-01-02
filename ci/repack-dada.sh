@@ -75,6 +75,36 @@ for part in vendor_boot system_dlkm vendor_dlkm; do test -s "stock-dada/$part.mo
 python3 haotian/gen-modules-load-dada.py \
   --out sources/port/out/gki --oot-dir out-oot-repack --src sources/port/src/common \
   --golden stock-dada --stock-dir stock-dada --staging out-images/staging
+python3 -I sources/port/ref_8550/kernel-6.18/k618_stage_crc.py \
+  sources/port/out/gki/Module.symvers \
+  out-images/staging/vendor_ramdisk/lib/modules \
+  out-images/staging/system_dlkm/lib/modules \
+  out-images/staging/vendor_dlkm/lib/modules
+python3 - <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, 'sources/port/ref_8550/kernel-6.18')
+import k618_stage_crc as crc
+
+seen = {}
+dups = []
+for part in ('vendor_ramdisk', 'system_dlkm', 'vendor_dlkm'):
+    mdir = Path('out-images/staging') / part / 'lib/modules'
+    for ko in sorted(mdir.glob('*.ko')):
+        b = ko.read_bytes()
+        smap, secs = crc.sections(b)
+        for sym in crc.exports(b, smap, secs):
+            prev = seen.get(sym)
+            if prev and prev[0] != ko.name:
+                dups.append((sym, prev, (ko.name, part)))
+            else:
+                seen[sym] = (ko.name, part)
+if dups:
+    for sym, a, b in dups[:40]:
+        print(f'DUPLICATE EXPORT: {sym}: {a[0]} ({a[1]}) vs {b[0]} ({b[1]})', file=sys.stderr)
+    raise SystemExit(f'Refusing to pack images: {len(dups)} duplicate module symbol exports')
+print(f'Duplicate-export gate: PASS ({len(seen)} unique exported module symbols)')
+PY
 python3 haotian/pack-images-dada.py \
   --kernel "$IMAGE" --out-gki sources/port/out/gki --oot-dir out-oot-repack \
   --staging out-images/staging --stock-boot "$STOCK_BOOT" \

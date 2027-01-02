@@ -436,9 +436,9 @@ jobs:
         if: ${{ !inputs.full_build }}
         with:
           # A prefix match differs only in the KGSL patch. Never reuse a different ABI.
-          key: dada-native-vendor-v3-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-${{ hashFiles('haotian/patch-gpu-uv.py') }}
+          key: dada-native-vendor-v4-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-${{ hashFiles('haotian/patch-gpu-uv.py') }}
           restore-keys: |
-            dada-native-vendor-v3-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-
+            dada-native-vendor-v4-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-
           path: |
             sources/port/out/tpmods
             sources/port/out/tp-log
@@ -517,7 +517,10 @@ jobs:
             exit 0
           fi
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
+          grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
+          sed -i 's|find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers|find "$ROOT/out/oplus" "$ROOT/out/extra" /k/power -name Module.symvers|' scripts/build_vendor.sh
+          grep -Fq '/k/power -name Module.symvers' scripts/build_vendor.sh
           JOBS="$(nproc)" bash scripts/build_vendor.sh
           rm -rf out/vendor-symvers
           mkdir -p out/vendor-symvers
@@ -817,7 +820,10 @@ jobs:
           cd /k/port
           bash /k/port/tools/prep_common.sh
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
+          grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
+          sed -i 's|find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers|find "$ROOT/out/oplus" "$ROOT/out/extra" /k/power -name Module.symvers|' scripts/build_vendor.sh
+          grep -Fq '/k/power -name Module.symvers' scripts/build_vendor.sh
           JOBS="$(nproc)" bash scripts/build_vendor.sh
           ccache --show-stats | tee -a "$GITHUB_STEP_SUMMARY"
           rm -rf out/vendor-symvers
