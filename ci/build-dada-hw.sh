@@ -6,6 +6,7 @@
 #   4. camera.ko (xiaomi-dada camera-kernel with qcom,csiphy-v2.3.0-o3 + cam_smmu fix)
 set -euo pipefail
 cd /k/port
+export CCACHE_BASEDIR=/k CCACHE_NOHASHDIR=1
 source scripts/env.sh
 
 OUTD="$ROOT/out/dada-hw"
@@ -50,11 +51,11 @@ src = Path('scripts/build_vendor.sh').read_text(encoding='utf-8')
 src = src.replace('OUTM=$ROOT/out/vendormods', 'OUTM=$ROOT/out/dada-hw-wlan-out')
 src = src.replace('W=$ROOT/out/vendor', 'W=$ROOT/out/dada-hw-wlan-work')
 src = src.replace('LOG=$ROOT/out/vendor-log', 'LOG=$ROOT/out/dada-hw-wlan-log')
-# Seed extra symvers from cached out/vendor-symvers so qca_cld3_peach_v2 links against cnss2/ipam.
-old_syms = 'find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers'
-new_syms = 'find "$ROOT/out/vendor-symvers" "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers 2>/dev/null'
-assert old_syms in src, 'SYMS anchor not found in build_vendor.sh'
-src = src.replace(old_syms, new_syms)
+# Seed SYMS from cached out/vendor-symvers so qca_cld3_peach_v2 links against cnss2/ipam/cnss_prealloc/cnss_nl.
+old_syms64 = 'SYMS="$S/Module.symvers $(ls "$ROOT"/out/tp-log/*.symvers "$ROOT"/out/oplus/*/Module.symvers "$ROOT"/out/extra/*/Module.symvers 2>/dev/null | tr \'\\n\' \' \')"'
+new_syms64 = 'SYMS="$S/Module.symvers $(ls "$ROOT"/out/tp-log/*.symvers "$ROOT"/out/oplus/*/Module.symvers "$ROOT"/out/extra/*/Module.symvers 2>/dev/null | tr \'\\n\' \' \') $(find "$ROOT/out/vendor-symvers" -name Module.symvers 2>/dev/null | grep -v qcacld | tr \'\\n\' \' \')"'
+assert old_syms64 in src, 'SYMS line 64 anchor not found in build_vendor.sh'
+src = src.replace(old_syms64, new_syms64, 1)
 # Restrict wanted list to qca_cld3_peach_v2 only and treat cached vendormods as already built.
 anchor = 'build "$P1" "$ST/first_stage.load:$ST/vendor_dlkm.load:$ST/system_dlkm.load" \\'
 assert anchor in src, 'build pass 1 anchor not found in build_vendor.sh'
