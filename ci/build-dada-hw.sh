@@ -280,8 +280,8 @@ fi
 
 # 3. Xiaomi dada audio-kernel/asoc (machine_dlkm.ko for cs35l43 speakers).
 echo "=== [dada-hw] 3/4: xiaomi-dada audio-kernel/asoc (machine_dlkm.ko) ==="
-if [ -s "$OUTD/machine_dlkm.ko" ] && strings "$OUTD/machine_dlkm.ko" | grep -Fq 'cs35l43-rx-0040'; then
-  echo "  CACHED: machine_dlkm.ko (verified cs35l43-rx-0040)"
+if [ -s "$OUTD/machine_dlkm.ko" ] && strings "$OUTD/machine_dlkm.ko" | grep -Fq 'cs35l43.0-0040'; then
+  echo "  CACHED: machine_dlkm.ko (verified cs35l43.0-0040)"
 else
 A_WORK="$WORK/audio"
 cp -a "$DADA_OOT/audio-kernel" "$A_WORK"
@@ -328,8 +328,8 @@ if "${KMAKE[@]}" -j"$J" M="$A_WORK/asoc" modules \
   NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi -I$A_WORK/include -I$A_WORK/include/uapi" \
   KCFLAGS="-Wno-error -DCONFIG_TARGET_PRODUCT_DADA=1 -include $TPCONF -include $A_WORK/config/sunautoconf.h" > "$WORK/audio.log" 2>&1; then
   find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -exec cp -f {} "$OUTD/" \;
-  strings "$OUTD/machine_dlkm.ko" | grep -Fq 'cs35l43-rx-0040'
-  echo "  OK: xiaomi-dada audio/asoc ($(find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -printf '%f ') — verified cs35l43-rx-0040)"
+  strings "$OUTD/machine_dlkm.ko" | grep -Fq 'cs35l43.0-0040'
+  echo "  OK: xiaomi-dada audio/asoc ($(find "$A_WORK/asoc" -maxdepth 1 -name '*.ko' -printf '%f ') — verified cs35l43.0-0040)"
 else
   echo "::warning::xiaomi-dada audio-kernel/asoc failed (showing first 35 errors):"
   grep -E ': (fatal )?error: |^ERROR: modpost' "$WORK/audio.log" | head -35 || tail -35 "$WORK/audio.log"
