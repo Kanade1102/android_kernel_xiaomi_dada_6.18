@@ -106,7 +106,8 @@ fix618_tree "$D_WORK/display-drivers"
 python3 - \
   "$D_WORK/display-drivers/msm/dp/dp_drm.c" \
   "$D_WORK/display-drivers/msm/dp/dp_mst_drm.c" \
-  "$D_WORK/display-drivers/msm/sde/sde_connector.c" <<'PY'
+  "$D_WORK/display-drivers/msm/sde/sde_connector.c" \
+  "$D_WORK/display-drivers" <<'PY'
 import re, sys
 from pathlib import Path
 
@@ -157,6 +158,19 @@ c2 = c2.replace(
     'c_conn->ops.mode_valid(connector, (struct drm_display_mode *)mode, c_conn->display,',
 )
 p3.write_text(c2)
+
+# Linux 6.18 of_property_for_each_u32 takes 3 args (np, propname, u) instead of 5.
+for cf in Path(sys.argv[4]).rglob('*.c'):
+    txt = cf.read_text(errors='ignore')
+    if 'of_property_for_each_u32(' not in txt:
+        continue
+    ntxt = re.sub(
+        r'of_property_for_each_u32\(\s*([^,]+),\s*([^,]+),\s*[^,]+,\s*[^,]+,\s*([^)]+)\)',
+        r'of_property_for_each_u32(\1, \2, \3)',
+        txt,
+    )
+    if ntxt != txt:
+        cf.write_text(ntxt)
 PY
 if "${KMAKE[@]}" -j"$J" M="$D_WORK/display-drivers" modules \
   KERNEL_SRC="$C" KERNEL_ROOT="$C" CONFIG_ARCH_SUN=y \
