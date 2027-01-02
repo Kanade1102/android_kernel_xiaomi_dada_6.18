@@ -187,9 +187,13 @@ dh = dh.replace(
 )
 p_dh.write_text(dh)
 
-# 7. msm_gem.c: linux/pfn_t.h removed in 6.18.
+# 7. msm_gem.c: linux/pfn_t.h removed in 6.18, vmf_insert_mixed takes unsigned long pfn, needs linux/vmalloc.h, no struct_mutex.
 p_gem = root / 'msm/msm_gem.c'
-p_gem.write_text(p_gem.read_text().replace('#include <linux/pfn_t.h>\n', ''))
+gem = p_gem.read_text()
+gem = gem.replace('#include <linux/pfn_t.h>\n', '#include <linux/vmalloc.h>\n')
+gem = gem.replace('__pfn_to_pfn_t(pfn, PFN_DEV)', 'pfn')
+gem = gem.replace('WARN_ON(!mutex_is_locked(&obj->dev->struct_mutex));', '')
+p_gem.write_text(gem)
 
 # 8. msm_fb.c & msm_drv.h: 6.18 fb_create(dev, file, info, mode_cmd), drm_get_format_info, drm_helper_mode_fill_fb_struct.
 p_fb = root / 'msm/msm_fb.c'
