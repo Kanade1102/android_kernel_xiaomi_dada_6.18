@@ -34,8 +34,9 @@ stage = Path('out-oot-repack')
 seen = {p.name.replace('-', '_'): p for p in (out / 'gki').rglob('*.ko')}
 for root in [out / 'dada-oplus', out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
     for ko in sorted(root.rglob('*.ko')):
-        # The packer already excludes the CoreSight core.
-        if ko.name.startswith('coresight'):
+        # Exclude CoreSight core and standalone qts/st_fts (dada synaptics_tcm2 embeds qts_core
+        # and exports qts_client_register; standalone qts.ko caused -ENOEXEC on synaptics_tcm2).
+        if ko.name.startswith('coresight') or ko.name in ('qts.ko', 'st_fts.ko'):
             continue
         norm_name = ko.name.replace('-', '_')
         if norm_name in seen:

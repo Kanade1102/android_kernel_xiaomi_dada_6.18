@@ -442,8 +442,8 @@ jobs:
         id: vendor_cache
         if: ${{ !inputs.full_build }}
         with:
-          # A prefix match differs only in the KGSL patch. Never reuse a different ABI.
-          key: dada-native-vendor-v4-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-${{ hashFiles('haotian/patch-gpu-uv.py') }}
+          # A prefix match differs only in the KGSL/display patches. Never reuse a different ABI.
+          key: dada-native-vendor-v4-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-${{ hashFiles('haotian/patch-gpu-uv.py', 'haotian/patch-display-esd.py') }}
           restore-keys: |
             dada-native-vendor-v4-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-
           path: |
@@ -488,32 +488,40 @@ jobs:
           elif [[ "$ONLY_TP" == graphics ]]; then
             echo 'No exact vendor cache; building all modules'
           fi
-          # Patch before build_tp.sh copies the KGSL sources into its staging tree.
+          # Patch before build_tp.sh copies KGSL/display sources into its staging tree.
           python3 "$GITHUB_WORKSPACE/haotian/patch-gpu-uv.py"
+          python3 "$GITHUB_WORKSPACE/haotian/patch-display-esd.py"
           if [[ -n "$VENDOR_MATCH" ]]; then
-            echo 'Rebuilding graphics against the matched vendor ABI'
+            tp_targets="${ONLY_TP:-display graphics}"
+            echo "Rebuilding ${tp_targets} against the matched vendor ABI"
             # build_tp.sh cleans both output dirs, even for a single target.
-            test -f out/tp-log/graphics.symvers
+            for t in $tp_targets; do test -f "out/tp-log/$t.symvers"; done
             mv -T out/tpmods out/tpmods.bak
             mv -T out/tp-log out/tp-log.bak
-            sed '/^addsym() {/a for s in "$ROOT"/out/tp-log.bak/*.symvers; do if [ -f "$s" ] && [ "${s##*/}" != graphics.symvers ]; then addsym "$s"; fi; done' scripts/build_tp.sh > scripts/build_graphics.sh
-            grep -Fq 'out/tp-log.bak/' scripts/build_graphics.sh
-            bash scripts/build_graphics.sh graphics
-            test -f out/tp-log/graphics.symvers
-            test -s out/tpmods/msm_kgsl.ko
-            graphics=(out/tpmods/*.ko)
-            LC_ALL=C sort out/tp-log.bak/graphics.symvers > out/graphics.old
-            LC_ALL=C sort out/tp-log/graphics.symvers > out/graphics.new
-            if [[ ${#graphics[@]} == 1 ]] && cmp -s out/graphics.old out/graphics.new; then
-              cp -f out/tpmods/msm_kgsl.ko out/tpmods.bak/
+            sed '/^addsym() {/a for s in "$ROOT"/out/tp-log.bak/*.symvers; do case "${s##*/}" in display.symvers|graphics.symvers) continue ;; esac; [ -f "$s" ] && addsym "$s"; done' scripts/build_tp.sh > scripts/build_tp_fast.sh
+            grep -Fq 'out/tp-log.bak/' scripts/build_tp_fast.sh
+            bash scripts/build_tp_fast.sh $tp_targets
+            abi_same=true
+            for t in $tp_targets; do
+              test -f "out/tp-log/$t.symvers"
+              LC_ALL=C sort "out/tp-log.bak/$t.symvers" > "out/$t.old"
+              LC_ALL=C sort "out/tp-log/$t.symvers" > "out/$t.new"
+              cmp -s "out/$t.old" "out/$t.new" || abi_same=false
+            done
+            if [[ "$abi_same" == true ]]; then
+              cp -f out/tpmods/*.ko out/tpmods.bak/
               cp -f out/tp-log/* out/tp-log.bak/
               rm -r out/tpmods out/tp-log
               mv -T out/tpmods.bak out/tpmods
               mv -T out/tp-log.bak out/tp-log
-              cp out/tp-log/graphics.symvers out/vendor-symvers/tp-graphics/Module.symvers
+              for t in $tp_targets; do
+                if [[ -d "out/vendor-symvers/tp-$t" ]]; then
+                  cp "out/tp-log/$t.symvers" "out/vendor-symvers/tp-$t/Module.symvers"
+                fi
+              done
               exit 0
             fi
-            echo 'Graphics exports changed; rebuilding all consumers'
+            echo 'Techpack exports changed; rebuilding all consumers'
             rm -rf out/{tp-log.bak,tpmods.bak,tp-log,tpmods,oplusmods,extramods,vendormods,waltmods,vendor-symvers}
           fi
           bash scripts/build_tp.sh
