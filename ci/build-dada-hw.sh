@@ -90,8 +90,19 @@ for r in "$TP"/*; do
 done
 fix618_tree "$D_WORK/display-drivers"
 # Linux 6.18 drm_bridge_funcs.attach takes (bridge, encoder, flags).
-sed -i -E 's/dp_bridge_attach\(struct drm_bridge \*([a-zA-Z0-9_]+),[[:space:]]*enum drm_bridge_attach_flags/dp_bridge_attach(struct drm_bridge *\1, struct drm_encoder *encoder, enum drm_bridge_attach_flags/' \
-  "$D_WORK/display-drivers/msm/dp/dp_drm.c"
+python3 - "$D_WORK/display-drivers/msm/dp/dp_drm.c" <<'PY'
+import re, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+t = p.read_text()
+t2 = re.sub(
+    r'(dp_bridge_attach\(\s*struct drm_bridge \*\w+,\s*)(enum drm_bridge_attach_flags)',
+    r'\1struct drm_encoder *encoder, \2',
+    t,
+)
+assert t2 != t, 'dp_bridge_attach not matched'
+p.write_text(t2)
+PY
 MMINC="$TP/synx-kernel/msm/synx $TP/synx-kernel/include $TP/synx-kernel/include/uapi \
        $TP/synx-kernel/include/uapi/synx/media $TP/mm-drivers/hw_fence/include \
        $TP/mm-drivers/hfi_core/inc $TP/mm-drivers/msm_ext_display/include \
@@ -153,7 +164,7 @@ fix618_tree "$A_WORK"
 # Build machine_dlkm only (do not recurse into codecs/ which are already built).
 sed -i '/codecs\//d' "$A_WORK/asoc/Kbuild"
 if "${KMAKE[@]}" -j"$J" M="$A_WORK/asoc" modules \
-  KERNEL_SRC="$C" CONFIG_ARCH_SUN=y AUDIO_ROOT="$A_WORK" MODNAME=machine_dlkm \
+  KERNEL_SRC="$C" CONFIG_ARCH_SUN=y CONFIG_SND_SOC_SUN=m AUDIO_ROOT="$A_WORK" MODNAME=machine_dlkm \
   KBUILD_EXTRA_SYMBOLS="$SYMS" \
   NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi -I$A_WORK/include -I$A_WORK/include/uapi" \
   KCFLAGS="-Wno-error -include $TPCONF" > "$WORK/audio.log" 2>&1; then
@@ -178,7 +189,6 @@ cat > "$WORK/cam_gpio_compat.h" <<'EOF'
 #ifndef _CAM_GPIO_COMPAT_H_
 #define _CAM_GPIO_COMPAT_H_
 #include <linux/gpio.h>
-#ifndef CONFIG_GPIOLIB_LEGACY
 struct gpio {
 	unsigned gpio;
 	unsigned long flags;
@@ -202,7 +212,6 @@ static inline void gpio_free_array(const struct gpio *array, size_t num)
 	while (num--)
 		gpio_free(array[num].gpio);
 }
-#endif
 #endif
 EOF
 if "${KMAKE[@]}" -j"$J" M="$C_WORK" modules \
