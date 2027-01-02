@@ -8,6 +8,19 @@ for mod in hwid xiaomi_touch mca_common mca_smart_charge; do test -s "sources/po
 for mod in oplus_hans horae_shell_temp oplus_healthinfo oplus_binder_ux; do test -s "sources/port/out/dada-oplus/$mod.ko"; done
 test -s sources/port/out/tpmods/msm_kgsl.ko
 mkdir -p out-oot-repack/symvers stock-dada out-images/packed
+# Remove stale .ko files left in out/gki from prefix-restored incremental caches when =m -> =n.
+python3 - <<'PY'
+from pathlib import Path
+gki = Path('sources/port/out/gki')
+keep = {(gki / l.strip()).resolve() for l in (gki / 'modules.order').read_text().splitlines() if l.strip()}
+removed = 0
+for ko in gki.rglob('*.ko'):
+    if ko.resolve() not in keep:
+        print(f'Removing stale GKI module not in modules.order: {ko}')
+        ko.unlink()
+        removed += 1
+print(f'Stale GKI .ko cleanup: removed {removed}')
+PY
 # The kit also contains stripped GKI copies. Stage only unique OOT modules.
 python3 - <<'PY'
 from pathlib import Path
