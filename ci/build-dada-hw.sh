@@ -44,7 +44,7 @@ sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define W
   "$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h"
 ! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' "$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h"
 fix618_tree "$W_SRC/vendor/qcom/opensource/wlan"
-W_INC="-I$S/include -I$S/include/uapi -I$W_SRC/vendor/qcom/opensource/wlan/platform/inc -I$W_SRC/vendor/qcom/opensource/dataipa/drivers/platform/msm/include -I$ROOT/src/mods8750/vendor/oplus/kernel/wifi/include"
+W_INC="-I$S/include -I$S/include/uapi -I$W_SRC/vendor/qcom/opensource/wlan/platform/inc -I$W_SRC/vendor/qcom/opensource/dataipa/drivers/platform/msm/include -I$W_SRC/vendor/qcom/opensource/dataipa/drivers/platform/msm/include/uapi -I$ROOT/src/mods8750/vendor/oplus/kernel/wifi/include"
 "${KMAKE[@]}" -j"$J" M="$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0" \
   KERNEL_SRC="$C" CONFIG_ARCH_SUN=y \
   WLAN_ROOT="$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0" \
