@@ -34,8 +34,8 @@ stage = Path('out-oot-repack')
 seen = {p.name.replace('-', '_'): p for p in (out / 'gki').rglob('*.ko')}
 for root in [out / 'dada-oplus', out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
     for ko in sorted(root.rglob('*.ko')):
-        # The packer already excludes the CoreSight core.
-        if ko.name.startswith('coresight'):
+        # Exclude CoreSight core and OP13/QTS duplicates that collide with Xiaomi sia91xx_dlkm/synaptics_tcm2.
+        if ko.name.startswith('coresight') or ko.name in ('oplus_audio_sipa.ko', 'qts.ko'):
             continue
         norm_name = ko.name.replace('-', '_')
         if norm_name in seen:
