@@ -159,20 +159,23 @@ c2 = c2.replace(
 )
 p3.write_text(c2)
 
-# Linux 6.18 of_property_for_each_u32 takes 3 args (np, propname, u) instead of 5.
+# Linux 6.18 of_property_for_each_u32 takes 3 args (np, propname, u) instead of 5,
+# and struct drm_device removed struct_mutex (drm_gem/msm_gem free is lockless).
 for cf in Path(sys.argv[4]).rglob('*.c'):
     txt = cf.read_text(errors='ignore')
-    if 'of_property_for_each_u32(' not in txt:
-        continue
-    ntxt = re.sub(
-        r'of_property_for_each_u32\(\s*([^,]+),\s*("(?:[^"\\]|\\.)*"|[^,]+),\s*[^,]+,\s*[^,]+,\s*([^)]+)\)',
-        r'of_property_for_each_u32(\1, \2, \3)',
-        txt,
-    )
+    ntxt = txt
+    if 'of_property_for_each_u32(' in ntxt:
+        ntxt = re.sub(
+            r'of_property_for_each_u32\(\s*([^,]+),\s*("(?:[^"\\]|\\.)*"|[^,]+),\s*[^,]+,\s*[^,]+,\s*([^)]+)\)',
+            r'of_property_for_each_u32(\1, \2, \3)',
+            ntxt,
+        )
+    if 'struct_mutex' in ntxt:
+        ntxt = re.sub(r'[ \t]*mutex_(?:un)?lock\(&[^\n;]*->struct_mutex\);\n?', '', ntxt)
     if ntxt != txt:
         cf.write_text(ntxt)
 PY
-if "${KMAKE[@]}" -j"$J" M="$D_WORK/display-drivers" modules \
+if "${KMAKE[@]}" -k -j"$J" M="$D_WORK/display-drivers" modules \
   KERNEL_SRC="$C" KERNEL_ROOT="$C" CONFIG_ARCH_SUN=y \
   DISPLAY_ROOT="$D_WORK/display-drivers" CONFIG_DRM_MSM=m MODNAME=msm_drm \
   KBUILD_EXTRA_SYMBOLS="$SYMS" \
