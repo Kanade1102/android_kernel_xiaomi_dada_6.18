@@ -42,12 +42,10 @@ for wh in \
   sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' "$wh"
   ! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' "$wh"
 done
-cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
 python3 - <<'PY'
 from pathlib import Path
 
 src = Path('scripts/build_vendor.sh').read_text(encoding='utf-8')
-src = src.replace('scripts/vendor_fix618.py', 'scripts/fast_vendor_fix.py')
 # Use isolated output/work dirs so we do not clobber cached out/vendormods.
 src = src.replace('OUTM=$ROOT/out/vendormods', 'OUTM=$ROOT/out/dada-hw-wlan-out')
 src = src.replace('W=$ROOT/out/vendor', 'W=$ROOT/out/dada-hw-wlan-work')
