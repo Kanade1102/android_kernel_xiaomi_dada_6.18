@@ -1,6 +1,10 @@
 name: SnowKernel 6.18.68 GKI boot.img
 
 on:
+  push:
+    branches: [debug]
+    paths:
+      - .github/workflows/gki-boot.yml
   workflow_dispatch:
     inputs:
       source_ref:
