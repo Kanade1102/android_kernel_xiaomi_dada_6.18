@@ -200,7 +200,14 @@ jobs:
             # Vendor builds still need the source edits made by build_gki.sh.
             bash tools/prep_common.sh
           else
+            if [[ -n '${{ steps.core.outputs.cache-matched-key }}' ]]; then
+              bash tools/prep_common.sh
+              python3 "$GITHUB_WORKSPACE/ci/sync_src_mtimes.py" apply \
+                --manifest out/gki/.src-hashes --root src/common --root "$GITHUB_WORKSPACE/KernelSU"
+            fi
             bash scripts/build_gki.sh
+            python3 "$GITHUB_WORKSPACE/ci/sync_src_mtimes.py" save \
+              --manifest out/gki/.src-hashes --root src/common --root "$GITHUB_WORKSPACE/KernelSU"
             ccache -s | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           grep -x CONFIG_ARM64_4K_PAGES=y out/gki/.config
