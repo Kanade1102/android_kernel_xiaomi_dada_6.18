@@ -34,34 +34,44 @@ fix618_tree() {
   python3 -I "$ROOT/scripts/vendor_fix618.py" "$dir" || true
 }
 
-# 1. Rebuild qca_cld3_peach_v2.ko with fixed WLAN_INI_FILE (fast ~40s via hot ccache).
+# 1. Rebuild qca_cld3_peach_v2.ko via build_vendor.sh's own op13 pipeline (reuses exact flags + hot ccache).
 echo "=== [dada-hw] 1/4: qca_cld3_peach_v2 (fixed WLAN_INI_FILE) ==="
-W_SRC="$WORK/wlan"
-mkdir -p "$W_SRC/vendor/qcom/opensource"
-cp -a "$ROOT/src/mods8750/vendor/qcom/opensource/wlan" "$W_SRC/vendor/qcom/opensource/"
-cp -a "$ROOT/src/mods8750/vendor/qcom/opensource/dataipa" "$W_SRC/vendor/qcom/opensource/"
-sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' \
-  "$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h"
-! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' "$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h"
-fix618_tree "$W_SRC/vendor/qcom/opensource/wlan"
-W_INC="-I$S/include -I$S/include/uapi -I$W_SRC/vendor/qcom/opensource/wlan/platform/inc -I$W_SRC/vendor/qcom/opensource/dataipa/drivers/platform/msm/include -I$W_SRC/vendor/qcom/opensource/dataipa/drivers/platform/msm/include/uapi -I$ROOT/src/mods8750/vendor/oplus/kernel/wifi/include"
-"${KMAKE[@]}" -j"$J" M="$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0" \
-  KERNEL_SRC="$C" CONFIG_ARCH_SUN=y \
-  WLAN_ROOT="$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0" \
-  WLAN_COMMON_ROOT="../qca-wifi-host-cmn" \
-  WLAN_COMMON_INC="$W_SRC/vendor/qcom/opensource/wlan/qca-wifi-host-cmn" \
-  WLAN_FW_API="$W_SRC/vendor/qcom/opensource/wlan/fw-api" \
-  WLAN_PROFILE=peach_v2 DYNAMIC_SINGLE_CHIP=peach_v2 MODNAME=qca_cld3_peach_v2 DEVNAME=peach_v2 \
-  CONFIG_IPA_OUT_OF_TREE=y CONFIG_QCA_CLD_WLAN_PROFILE=sun_gki_peach-v2 \
-  CONFIG_QCA_WIFI_ISOC=0 CONFIG_QCA_WIFI_2_0=1 CONFIG_QCA_CLD_WLAN=m \
-  KBUILD_EXTRA_SYMBOLS="$SYMS" \
-  NOSTDINC_FLAGS="-nostdinc $W_INC" \
-  KCFLAGS="-Wno-error -include $TPCONF" modules > "$WORK/wlan.log" 2>&1 || {
-    echo "::error::qca_cld3_peach_v2 build failed:"
-    grep -E ': (fatal )?error: |^ERROR: modpost' "$WORK/wlan.log" | head -40 || tail -40 "$WORK/wlan.log"
-    exit 1
-  }
-cp -f "$W_SRC/vendor/qcom/opensource/wlan/qcacld-3.0/qca_cld3_peach_v2.ko" "$OUTD/"
+for wh in \
+  "$ROOT/src/mods8750/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h" \
+  "$ROOT/src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h"; do
+  sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' "$wh"
+  ! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' "$wh"
+done
+cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
+python3 - <<'PY'
+from pathlib import Path
+
+src = Path('scripts/build_vendor.sh').read_text(encoding='utf-8')
+src = src.replace('scripts/vendor_fix618.py', 'scripts/fast_vendor_fix.py')
+# Use isolated output/work dirs so we do not clobber cached out/vendormods.
+src = src.replace('OUTM=$ROOT/out/vendormods', 'OUTM=$ROOT/out/dada-hw-wlan-out')
+src = src.replace('W=$ROOT/out/vendor', 'W=$ROOT/out/dada-hw-wlan-work')
+src = src.replace('LOG=$ROOT/out/vendor-log', 'LOG=$ROOT/out/dada-hw-wlan-log')
+# Seed extra symvers from cached out/vendor-symvers so qca_cld3_peach_v2 links against cnss2/ipam.
+old_syms = 'find "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers'
+new_syms = 'find "$ROOT/out/vendor-symvers" "$ROOT/out/oplus" "$ROOT/out/extra" -name Module.symvers 2>/dev/null'
+assert old_syms in src, 'SYMS anchor not found in build_vendor.sh'
+src = src.replace(old_syms, new_syms)
+# Restrict wanted list to qca_cld3_peach_v2 only and exit after pass 1.
+anchor = 'build_pass "$P1" "$W/wanted.txt"'
+assert anchor in src, 'build_pass anchor not found in build_vendor.sh'
+hook = (
+    'printf "qca_cld3_peach_v2\\n" > "$W/wanted.txt"\n'
+    'rm -f "$HAVE/qca_cld3_peach_v2.ko"\n'
+    'build_pass "$P1" "$W/wanted.txt"\n'
+    'exit 0'
+)
+src = src.replace(anchor, hook, 1)
+Path('scripts/build_wlan_only.sh').write_text(src, encoding='utf-8')
+PY
+JOBS="$J" bash scripts/build_wlan_only.sh
+test -s "$ROOT/out/dada-hw-wlan-out/qca_cld3_peach_v2.ko"
+cp -f "$ROOT/out/dada-hw-wlan-out/qca_cld3_peach_v2.ko" "$OUTD/"
 strings "$OUTD/qca_cld3_peach_v2.ko" | grep -Fq 'wlan/qca_cld/peach_v2/WCNSS_qcom_cfg.ini'
 echo "  OK: qca_cld3_peach_v2.ko (verified wlan/qca_cld/peach_v2/WCNSS_qcom_cfg.ini)"
 
