@@ -12,14 +12,16 @@ mkdir -p out-oot-repack/symvers stock-dada out-images/packed
 python3 - <<'PY'
 from pathlib import Path
 gki = Path('sources/port/out/gki')
-keep = {(gki / l.strip()).resolve() for l in (gki / 'modules.order').read_text().splitlines() if l.strip()}
+staging = Path('sources/port/out/gki-staging')
+keep = {p.name for p in staging.rglob('*.ko')}
+assert keep, 'out/gki-staging has no .ko files'
 removed = 0
 for ko in gki.rglob('*.ko'):
-    if ko.resolve() not in keep:
-        print(f'Removing stale GKI module not in modules.order: {ko}')
+    if ko.name not in keep:
+        print(f'Removing stale GKI module not in gki-staging: {ko}')
         ko.unlink()
         removed += 1
-print(f'Stale GKI .ko cleanup: removed {removed}')
+print(f'Stale GKI .ko cleanup: kept={len(keep)} removed={removed}')
 PY
 # The kit also contains stripped GKI copies. Stage only unique OOT modules.
 python3 - <<'PY'
