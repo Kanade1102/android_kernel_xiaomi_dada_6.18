@@ -100,9 +100,13 @@ for r in "$TP"/*; do
   [ "$(basename "$r")" = display-drivers ] || ln -sfn "$r" "$D_WORK/$(basename "$r")"
 done
 fix618_tree "$D_WORK/display-drivers"
-# Linux 6.18 drm_bridge_funcs.attach takes (bridge, encoder, flags) and
-# drm_dp_add_payload_part2 takes (mgr, payload) without state.
-python3 - "$D_WORK/display-drivers/msm/dp/dp_drm.c" "$D_WORK/display-drivers/msm/dp/dp_mst_drm.c" <<'PY'
+# Linux 6.18 drm_bridge_funcs.attach takes (bridge, encoder, flags),
+# drm_dp_add_payload_part2 takes (mgr, payload) without state,
+# and drm_connector_helper_funcs.mode_valid takes const struct drm_display_mode *.
+python3 - \
+  "$D_WORK/display-drivers/msm/dp/dp_drm.c" \
+  "$D_WORK/display-drivers/msm/dp/dp_mst_drm.c" \
+  "$D_WORK/display-drivers/msm/sde/sde_connector.c" <<'PY'
 import re, sys
 from pathlib import Path
 
@@ -137,6 +141,22 @@ assert anchor in m2, 'drm_dp_mst_fw_helper_ops anchor not found'
 m2 = m2.replace(anchor, wrapper + anchor, 1)
 m2 = m2.replace('= drm_dp_add_payload_part2,', '= dp_mst_add_payload_part2,')
 p2.write_text(m2)
+
+p3 = Path(sys.argv[3])
+c = p3.read_text()
+c = c.replace('DRM_PANEL_EVENT_HBM_ON', 'DRM_PANEL_EVENT_HBM_STATE')
+c = c.replace('DRM_PANEL_EVENT_HBM_OFF', 'DRM_PANEL_EVENT_HBM_STATE')
+c2 = re.sub(
+    r'(sde_connector_mode_valid\(\s*struct drm_connector \*connector,\s*)struct drm_display_mode \*mode\)',
+    r'\1const struct drm_display_mode *mode)',
+    c,
+)
+assert c2 != c, 'sde_connector_mode_valid not matched'
+c2 = c2.replace(
+    'c_conn->ops.mode_valid(connector, mode, c_conn->display,',
+    'c_conn->ops.mode_valid(connector, (struct drm_display_mode *)mode, c_conn->display,',
+)
+p3.write_text(c2)
 PY
 if "${KMAKE[@]}" -j"$J" M="$D_WORK/display-drivers" modules \
   KERNEL_SRC="$C" KERNEL_ROOT="$C" CONFIG_ARCH_SUN=y \
