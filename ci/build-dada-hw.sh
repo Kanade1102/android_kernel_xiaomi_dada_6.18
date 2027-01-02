@@ -100,35 +100,39 @@ for r in "$TP"/*; do
   [ "$(basename "$r")" = display-drivers ] || ln -sfn "$r" "$D_WORK/$(basename "$r")"
 done
 fix618_tree "$D_WORK/display-drivers"
-# Linux 6.18 drm_bridge_funcs.attach takes (bridge, encoder, flags),
-# drm_dp_add_payload_part2 takes (mgr, payload) without state,
-# and drm_connector_helper_funcs.mode_valid takes const struct drm_display_mode *.
-python3 - \
-  "$D_WORK/display-drivers/msm/dp/dp_drm.c" \
-  "$D_WORK/display-drivers/msm/dp/dp_mst_drm.c" \
-  "$D_WORK/display-drivers/msm/sde/sde_connector.c" \
-  "$D_WORK/display-drivers" <<'PY'
+# Linux 6.18 DRM/display API shims for xiaomi-dada display-drivers.
+python3 - "$D_WORK/display-drivers" <<'PY'
 import re, sys
 from pathlib import Path
 
-p = Path(sys.argv[1])
-t = p.read_text()
-t2 = re.sub(
-    r'(dp_bridge_attach\(\s*struct drm_bridge \*\w+,\s*)(enum drm_bridge_attach_flags)',
-    r'\1struct drm_encoder *encoder, \2',
-    t,
-)
-assert t2 != t, 'dp_bridge_attach not matched'
-p.write_text(t2)
+root = Path(sys.argv[1])
 
-p2 = Path(sys.argv[2])
-m = p2.read_text()
-m2 = re.sub(
-    r'(dp_mst_bridge_attach\(\s*struct drm_bridge \*\w+,\s*)(enum drm_bridge_attach_flags)',
-    r'\1struct drm_encoder *encoder, \2',
-    m,
-)
-assert m2 != m, 'dp_mst_bridge_attach not matched'
+# 1. All *.c: bridge attach (bridge, encoder, flags), HBM event enum, 3-arg of_property_for_each_u32, removed struct_mutex.
+for cf in root.rglob('*.c'):
+    txt = cf.read_text(errors='ignore')
+    ntxt = txt
+    ntxt = re.sub(
+        r'(\b\w+_bridge_attach\(\s*struct drm_bridge \*\w+,\s*)(enum drm_bridge_attach_flags)',
+        r'\1struct drm_encoder *encoder, \2',
+        ntxt,
+    )
+    ntxt = ntxt.replace('DRM_PANEL_EVENT_HBM_ON', 'DRM_PANEL_EVENT_HBM_STATE')
+    ntxt = ntxt.replace('DRM_PANEL_EVENT_HBM_OFF', 'DRM_PANEL_EVENT_HBM_STATE')
+    if 'of_property_for_each_u32(' in ntxt:
+        ntxt = re.sub(
+            r'of_property_for_each_u32\(\s*([^,]+),\s*("(?:[^"\\]|\\.)*"|[^,]+),\s*[^,]+,\s*[^,]+,\s*([^)]+)\)',
+            r'of_property_for_each_u32(\1, \2, \3)',
+            ntxt,
+        )
+    if 'struct_mutex' in ntxt:
+        ntxt = re.sub(r'[ \t]*mutex_(?:un)?lock\(&[^\n;]*->struct_mutex\);\n?', '', ntxt)
+        ntxt = re.sub(r'mutex_lock_interruptible\(&[^\n;]*->struct_mutex\)', '0', ntxt)
+    if ntxt != txt:
+        cf.write_text(ntxt)
+
+# 2. dp_mst_drm.c: drm_dp_add_payload_part2 takes (mgr, payload) without state.
+p_mst = root / 'msm/dp/dp_mst_drm.c'
+m = p_mst.read_text()
 wrapper = (
     'static int dp_mst_add_payload_part2(struct drm_dp_mst_topology_mgr *mgr,\n'
     '\t\tstruct drm_atomic_state *state,\n'
@@ -138,15 +142,14 @@ wrapper = (
     '}\n\n'
 )
 anchor = 'static const struct dp_drm_mst_fw_helper_ops drm_dp_mst_fw_helper_ops = {'
-assert anchor in m2, 'drm_dp_mst_fw_helper_ops anchor not found'
-m2 = m2.replace(anchor, wrapper + anchor, 1)
-m2 = m2.replace('= drm_dp_add_payload_part2,', '= dp_mst_add_payload_part2,')
-p2.write_text(m2)
+assert anchor in m, 'drm_dp_mst_fw_helper_ops anchor not found'
+m = m.replace(anchor, wrapper + anchor, 1)
+m = m.replace('= drm_dp_add_payload_part2,', '= dp_mst_add_payload_part2,')
+p_mst.write_text(m)
 
-p3 = Path(sys.argv[3])
-c = p3.read_text()
-c = c.replace('DRM_PANEL_EVENT_HBM_ON', 'DRM_PANEL_EVENT_HBM_STATE')
-c = c.replace('DRM_PANEL_EVENT_HBM_OFF', 'DRM_PANEL_EVENT_HBM_STATE')
+# 3. sde_connector.c: mode_valid takes const struct drm_display_mode *.
+p_conn = root / 'msm/sde/sde_connector.c'
+c = p_conn.read_text()
 c2 = re.sub(
     r'(sde_connector_mode_valid\(\s*struct drm_connector \*connector,\s*)struct drm_display_mode \*mode\)',
     r'\1const struct drm_display_mode *mode)',
@@ -157,30 +160,103 @@ c2 = c2.replace(
     'c_conn->ops.mode_valid(connector, mode, c_conn->display,',
     'c_conn->ops.mode_valid(connector, (struct drm_display_mode *)mode, c_conn->display,',
 )
-p3.write_text(c2)
+p_conn.write_text(c2)
 
-# Linux 6.18 of_property_for_each_u32 takes 3 args (np, propname, u) instead of 5,
-# and struct drm_device removed struct_mutex (drm_gem/msm_gem free is lockless).
-for cf in Path(sys.argv[4]).rglob('*.c'):
-    txt = cf.read_text(errors='ignore')
-    ntxt = txt
-    if 'of_property_for_each_u32(' in ntxt:
-        ntxt = re.sub(
-            r'of_property_for_each_u32\(\s*([^,]+),\s*("(?:[^"\\]|\\.)*"|[^,]+),\s*[^,]+,\s*[^,]+,\s*([^)]+)\)',
-            r'of_property_for_each_u32(\1, \2, \3)',
-            ntxt,
-        )
-    if 'struct_mutex' in ntxt:
-        ntxt = re.sub(r'[ \t]*mutex_(?:un)?lock\(&[^\n;]*->struct_mutex\);\n?', '', ntxt)
-    if ntxt != txt:
-        cf.write_text(ntxt)
+# 4. sde_fence.c: dma_fence_ops removed timeline_value_str.
+p_fence = root / 'msm/sde/sde_fence.c'
+f = p_fence.read_text()
+f = f.replace('char timeline_str[TIMELINE_VAL_LENGTH];', 'char timeline_str[TIMELINE_VAL_LENGTH] = "";')
+f = re.sub(r'[ \t]*if \(fence->ops->timeline_value_str\)\s*fence->ops->timeline_value_str\([^;]+;\n?', '', f)
+p_fence.write_text(f)
+
+# 5. sde_encoder_phys_wb.c: drm_get_format_info(dev, pixel_format, modifier).
+p_wb = root / 'msm/sde/sde_encoder_phys_wb.c'
+wb = p_wb.read_text()
+wb = wb.replace(
+    'drm_get_format_info(dev, &mode_cmd)',
+    'drm_get_format_info(dev, mode_cmd.pixel_format, mode_cmd.modifier[0])',
+)
+p_wb.write_text(wb)
+
+# 6. dsi_display.h: platform_driver.remove returns void in 6.18.
+p_dh = root / 'msm/dsi/dsi_display.h'
+dh = p_dh.read_text()
+dh = dh.replace(
+    'int dsi_display_dev_remove(struct platform_device *pdev);',
+    'void dsi_display_dev_remove(struct platform_device *pdev);',
+)
+p_dh.write_text(dh)
+
+# 7. msm_gem.c: linux/pfn_t.h removed in 6.18.
+p_gem = root / 'msm/msm_gem.c'
+p_gem.write_text(p_gem.read_text().replace('#include <linux/pfn_t.h>\n', ''))
+
+# 8. msm_fb.c & msm_drv.h: 6.18 fb_create(dev, file, info, mode_cmd), drm_get_format_info, drm_helper_mode_fill_fb_struct.
+p_fb = root / 'msm/msm_fb.c'
+fb = p_fb.read_text()
+fb = re.sub(
+    r'(struct drm_framebuffer \*msm_framebuffer_create\(struct drm_device \*dev,\s*struct drm_file \*file,\s*)(const struct drm_mode_fb_cmd2 \*mode_cmd\))',
+    r'\1const struct drm_format_info *info, \2',
+    fb,
+)
+fb = re.sub(
+    r'const struct drm_format_info \*info = drm_get_format_info\(dev,\s*mode_cmd\);',
+    'if (!info) info = drm_get_format_info(dev, mode_cmd->pixel_format, mode_cmd->modifier[0]);',
+    fb,
+    count=1,
+)
+fb = re.sub(
+    r'drm_get_format_info\(dev,\s*mode_cmd\)',
+    'drm_get_format_info(dev, mode_cmd->pixel_format, mode_cmd->modifier[0])',
+    fb,
+)
+fb = fb.replace(
+    'drm_helper_mode_fill_fb_struct(dev, fb, mode_cmd);',
+    'drm_helper_mode_fill_fb_struct(dev, fb, info, mode_cmd);',
+)
+p_fb.write_text(fb)
+
+p_mh = root / 'msm/msm_drv.h'
+mh = p_mh.read_text()
+mh = re.sub(
+    r'(struct drm_framebuffer \*msm_framebuffer_create\(struct drm_device \*dev,\s*struct drm_file \*file,\s*)(const struct drm_mode_fb_cmd2 \*mode_cmd\);)',
+    r'\1const struct drm_format_info *info, \2',
+    mh,
+)
+p_mh.write_text(mh)
+
+# 9. msm_drv.c: remove output_poll_changed, lastclose, date from 6.18 DRM structs.
+p_drv = root / 'msm/msm_drv.c'
+drv = p_drv.read_text()
+drv = re.sub(r'[ \t]*\.output_poll_changed\s*=\s*[^,\n]+,\n', '', drv)
+drv = re.sub(r'[ \t]*\.lastclose\s*=\s*[^,\n]+,\n', '', drv)
+drv = re.sub(r'[ \t]*\.date\s*=\s*[^,\n]+,\n', '', drv)
+p_drv.write_text(drv)
 PY
+cat > "$WORK/disp_618_compat.h" <<'EOF'
+#ifndef _DISP_618_COMPAT_H_
+#define _DISP_618_COMPAT_H_
+#include <drm/drm_mipi_dsi.h>
+#include <video/mipi_display.h>
+#ifndef iommu_present
+#define iommu_present(bus) (1)
+#endif
+static inline int mipi_dsi_dcs_set_tear_off(struct mipi_dsi_device *dsi)
+{
+	return mipi_dsi_dcs_write(dsi, MIPI_DSI_DCS_SET_TEAR_OFF, NULL, 0);
+}
+#endif
+EOF
+HWID_INC=""
+for h in $(find /k/mi /k/xiaomi /k/power -name hwid.h 2>/dev/null); do
+  HWID_INC="$HWID_INC -I$(dirname "$(dirname "$h")")"
+done
 if "${KMAKE[@]}" -k -j"$J" M="$D_WORK/display-drivers" modules \
   KERNEL_SRC="$C" KERNEL_ROOT="$C" CONFIG_ARCH_SUN=y \
   DISPLAY_ROOT="$D_WORK/display-drivers" CONFIG_DRM_MSM=m MODNAME=msm_drm \
   KBUILD_EXTRA_SYMBOLS="$SYMS" \
-  NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi$EI" \
-  KCFLAGS="-Wno-error -include $TPCONF" > "$WORK/display.log" 2>&1; then
+  NOSTDINC_FLAGS="-nostdinc -I$S/include -I$S/include/uapi$EI$HWID_INC" \
+  KCFLAGS="-Wno-error -include $TPCONF -include $WORK/disp_618_compat.h" > "$WORK/display.log" 2>&1; then
   find "$D_WORK/display-drivers" -name '*.ko' -exec cp -f {} "$OUTD/" \;
   echo "  OK: xiaomi-dada display-drivers ($(find "$D_WORK/display-drivers" -name '*.ko' | wc -l) .ko)"
 else
