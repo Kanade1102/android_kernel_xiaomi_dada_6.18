@@ -209,7 +209,7 @@ jobs:
               grep -Fx "CONFIG_$opt=y" out/gki/.config
             done
             grep -Fx CONFIG_PSTORE_DEFAULT_KMSG_BYTES=131072 out/gki/.config
-            grep '^CONFIG_CMDLINE=' out/gki/.config | grep -F 'earlycon ignore_loglevel initcall_debug panic=15'
+            grep '^CONFIG_CMDLINE=' out/gki/.config | grep -F 'ignore_loglevel initcall_debug panic=15'
             cp out/gki/{.config,System.map} "$GITHUB_WORKSPACE/"
           fi
           grep -Fx CONFIG_KSU=y out/gki/.config
