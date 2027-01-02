@@ -236,6 +236,15 @@ drv = re.sub(r'[ \t]*\.output_poll_changed\s*=\s*[^,\n]+,\n', '', drv)
 drv = re.sub(r'[ \t]*\.lastclose\s*=\s*[^,\n]+,\n', '', drv)
 drv = re.sub(r'[ \t]*\.date\s*=\s*[^,\n]+,\n', '', drv)
 p_drv.write_text(drv)
+
+# 10. mi_dsi_panel.c: stub Xiaomi PMIC pwrkey callback hook (not exported by stock GKI pm8941-pwrkey).
+p_mip = root / 'msm/mi_disp/mi_dsi_panel.c'
+mip = p_mip.read_text()
+mip = mip.replace(
+    'extern void mi_display_pwrkey_callback_set(mi_display_pwrkey_callback);',
+    'static inline void mi_display_pwrkey_callback_set(mi_display_pwrkey_callback cb) { (void)cb; }',
+)
+p_mip.write_text(mip)
 PY
 cat > "$WORK/disp_618_compat.h" <<'EOF'
 #ifndef _DISP_618_COMPAT_H_
