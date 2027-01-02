@@ -6,6 +6,9 @@ total=${2:?vendor-part: total shard count required}
 cd /k/port
 cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
 grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
+sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' \
+  src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
+! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
 python3 - <<'PY'
 from pathlib import Path
 

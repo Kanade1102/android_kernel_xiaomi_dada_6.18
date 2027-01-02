@@ -34,9 +34,13 @@ stage = Path('out-oot-repack')
 seen = {p.name.replace('-', '_'): p for p in (out / 'gki').rglob('*.ko')}
 for root in [out / 'dada-oplus', out / 'dada', *sorted(out.glob('*mods')), port / 'src/soc']:
     for ko in sorted(root.rglob('*.ko')):
-        # Exclude CoreSight core and QCOM reference touch-drivers (qts/st_fts/focaltech_fts/goodix_ts);
-        # dada synaptics_tcm2 embeds qts_core and exports qts_client_register (standalone qts.ko caused -ENOEXEC).
-        if ko.name.startswith('coresight') or ko.name in ('qts.ko', 'st_fts.ko', 'focaltech_fts.ko', 'goodix_ts.ko'):
+        # Exclude CoreSight core, QCOM reference touch-drivers (qts/st_fts/focaltech_fts/goodix_ts;
+        # dada synaptics_tcm2 embeds qts_core), and unused sia91xx (dada uses cs35l43_dlkm; sia91xx
+        # duplicated 16 sipa_* symbols and blocked oplus_audio_sipa + machine_dlkm -> no soundcards).
+        if ko.name.startswith('coresight') or ko.name in (
+            'qts.ko', 'st_fts.ko', 'focaltech_fts.ko', 'goodix_ts.ko',
+            'sia91xx_dlkm.ko', 'sia91xx_tuning_dlkm.ko',
+        ):
             continue
         norm_name = ko.name.replace('-', '_')
         if norm_name in seen:

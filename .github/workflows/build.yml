@@ -443,9 +443,9 @@ jobs:
         if: ${{ !inputs.full_build }}
         with:
           # A prefix match differs only in the KGSL/display patches. Never reuse a different ABI.
-          key: dada-native-vendor-v4-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-${{ hashFiles('haotian/patch-gpu-uv.py', 'haotian/patch-display-esd.py') }}
+          key: dada-native-vendor-v5-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-${{ hashFiles('haotian/patch-gpu-uv.py', 'haotian/patch-display-esd.py') }}
           restore-keys: |
-            dada-native-vendor-v4-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-
+            dada-native-vendor-v5-${{ runner.arch }}-${{ steps.vendor_inputs.outputs.digest }}-
           path: |
             sources/port/out/tpmods
             sources/port/out/tp-log
@@ -533,6 +533,10 @@ jobs:
           fi
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
           grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
+          # Dada stores WCNSS_qcom_cfg.ini under wlan/qca_cld/peach_v2/, not wlan/WCNSS_qcom_cfg.ini.
+          sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' \
+            src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
+          ! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
           grep -w mca_qcom_subpmic_proxy /k/power/drivers/Module.symvers > out/mca-hboost.symvers
           test -s out/mca-hboost.symvers
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
@@ -839,6 +843,10 @@ jobs:
           bash /k/port/tools/prep_common.sh
           cp "$GITHUB_WORKSPACE/ci/fast_vendor_fix.py" scripts/
           grep -Fxq oplus_chg_v2 device/op13/mods-drop.txt || echo oplus_chg_v2 >> device/op13/mods-drop.txt
+          # Dada stores WCNSS_qcom_cfg.ini under wlan/qca_cld/peach_v2/, not wlan/WCNSS_qcom_cfg.ini.
+          sed -i 's|#define WLAN_INI_FILE              "wlan/WCNSS_qcom_cfg.ini"|#define WLAN_INI_FILE              "wlan/qca_cld/" PREFIX "WCNSS_qcom_cfg.ini"|' \
+            src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
+          ! grep -Fq '"wlan/WCNSS_qcom_cfg.ini"' src/mods8850/vendor/qcom/opensource/wlan/qcacld-3.0/core/hdd/inc/wlan_hdd_misc.h
           grep -w mca_qcom_subpmic_proxy /k/power/drivers/Module.symvers > out/mca-hboost.symvers
           test -s out/mca-hboost.symvers
           sed -i '/python3 -I /s|scripts/vendor_fix618[.]py|scripts/fast_vendor_fix.py|' scripts/build_vendor.sh
